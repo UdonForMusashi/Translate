@@ -20,7 +20,7 @@ class ReleaseMetadataParserTest {
             2_000,
         )
 
-        assertEquals(42, result.id)
+        assertEquals(42L, result.id)
         assertEquals("bundle-2026.08.zip", result.name)
         assertEquals(1234, result.size)
         assertEquals("v2026.08", result.tagName)
@@ -96,13 +96,56 @@ class ReleaseMetadataParserTest {
     }
 
     @Test
-    fun `maps each profile to an independent repository`() {
-        assertEquals("content-na", RemoteRepositoryCatalog.repository(GameProfile.NA))
-        assertEquals("content-jp", RemoteRepositoryCatalog.repository(GameProfile.JP))
-        assertEquals("content-na", RemoteRepositoryCatalog.repository(GameProfile.BETTER_NA))
-        assertEquals("content-jp", RemoteRepositoryCatalog.repository(GameProfile.BETTER_JP))
-        assertEquals("content-ba", RemoteRepositoryCatalog.repository(GameProfile.BA))
+    fun `R2 catalog can contain one FGO profile and additional profiles`() {
+        val sha256 = "a".repeat(64)
+        val packages = parser.parseFgoCatalog(
+            """{"packages":{"jp":${fgoEntry(sha256)},"ba":{"future":true}},"schema":1}""".toByteArray(),
+            100,
+        )
+        assertEquals(
+            mapOf(GameProfile.JP to ReleaseAsset(null, "content-jp-20261225.zip", 10, "20261225", sha256)),
+            packages,
+        )
     }
+
+    @Test
+    fun `R2 catalog rejects paths that do not match the profile and ZIP hash`() {
+        val sha256 = "a".repeat(64)
+        for (path in listOf(
+            "https://translate.sakurasaber.com/v1/jp/$sha256.zip",
+            "/v1/na/$sha256.zip",
+            "/v1/jp/${"b".repeat(64)}.zip",
+            "/v1/jp/$sha256.zip?other=1",
+        )) {
+            assertCode(BundleFailureCode.RELEASE_ASSET_INVALID) {
+                parser.parseFgoCatalog(fgoCatalog(fgoEntry(sha256, path)), 100)
+            }
+        }
+    }
+
+    @Test
+    fun `R2 catalog rejects invalid version size and duplicate fields`() {
+        val entry = fgoEntry("a".repeat(64))
+        assertCode(BundleFailureCode.RELEASE_ASSET_INVALID) {
+            parser.parseFgoCatalog(fgoCatalog(entry.replace("20261225", "20260230")), 100)
+        }
+        assertCode(BundleFailureCode.RELEASE_ASSET_INVALID) {
+            parser.parseFgoCatalog(fgoCatalog(entry), 9)
+        }
+        assertCode(BundleFailureCode.RELEASE_RESPONSE_INVALID) {
+            parser.parseFgoCatalog(fgoCatalog(entry.replace("\"size\":10", "\"size\":10,\"size\":10")), 100)
+        }
+        assertCode(BundleFailureCode.RELEASE_RESPONSE_INVALID) {
+            val wrongSchema = fgoCatalog(entry).decodeToString().replace("\"schema\":1", "\"schema\":2")
+            parser.parseFgoCatalog(wrongSchema.toByteArray(), 100)
+        }
+    }
+
+    private fun fgoEntry(hash: String, download: String = "/v1/jp/$hash.zip"): String =
+        """{"version":"20261225","filename":"content-jp-20261225.zip","size":10,"sha256":"$hash","download":"$download","revision":"2026122512000000-${"a".repeat(32)}"}"""
+
+    private fun fgoCatalog(entry: String): ByteArray =
+        """{"schema":1,"packages":{"jp":$entry}}""".toByteArray()
 
     private fun releaseJson(assets: String): ByteArray =
         """{"tag_name":"v2026.08","assets":[$assets],"ignored":{"value":true}}"""

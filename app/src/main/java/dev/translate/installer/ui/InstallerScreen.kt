@@ -635,7 +635,7 @@ private fun InstallStep(
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     CafeGlyph(CafeIcon.DOWNLOAD)
                     Text(
-                        "O pacote será baixado do GitHub e verificado antes da instalação.",
+                        "O aplicativo verifica a assinatura do pacote antes de instalar.",
                         color = CafeMuted,
                         style = MaterialTheme.typography.bodyMedium,
                     )
@@ -793,5 +793,5 @@ private fun operationDescription(phase: OperationPhase?): String =
         OperationPhase.COMMIT,
         OperationPhase.VERIFY -> "Não abra o jogo enquanto os arquivos são aplicados e verificados."
         OperationPhase.CLEANUP -> "Removendo arquivos temporários. Aguarde a confirmação."
-        else -> "Consultando o pacote mais recente no GitHub."
+        else -> "Consultando o pacote de tradução mais recente."
     }

@@ -47,10 +47,11 @@ class BundleStager(
         transactionId: String,
         selectedProfile: GameProfile,
         events: TransactionEventEmitter,
+        expectedVersion: String? = null,
         writeSource: suspend (File) -> BundleSourceResult,
     ): ImportedBundle = withContext(Dispatchers.IO) {
         storageMutex.withLock {
-            stageLocked(transactionId, selectedProfile, events, writeSource)
+            stageLocked(transactionId, selectedProfile, events, expectedVersion, writeSource)
         }
     }
 
@@ -58,6 +59,7 @@ class BundleStager(
         transactionId: String,
         selectedProfile: GameProfile,
         events: TransactionEventEmitter,
+        expectedVersion: String?,
         writeSource: suspend (File) -> BundleSourceResult,
     ): ImportedBundle {
         if (!TRANSACTION_ID.matches(transactionId)) ioFailure()
@@ -106,6 +108,9 @@ class BundleStager(
                 },
                 cancellationCheck = { operationContext.ensureActive() },
             )
+            if (expectedVersion != null && verified.manifest.version != expectedVersion) {
+                throw BundleValidationException(BundleFailureCode.RELEASE_ASSET_INVALID)
+            }
             events.emit(
                 phase = OperationPhase.EXTRACT,
                 status = OperationStatus.SUCCEEDED,

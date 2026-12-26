@@ -8,6 +8,8 @@ import dev.translate.installer.data.importer.BundleSourceResult
 import dev.translate.installer.data.importer.BundleStager
 import dev.translate.installer.data.importer.ImportedBundle
 import dev.translate.installer.domain.GameProfile
+import dev.translate.installer.security.BundleFailureCode
+import dev.translate.installer.security.BundleValidationException
 import dev.translate.installer.security.ImportLimits
 import dev.translate.installer.security.ensureSufficientStorage
 import java.io.File
@@ -32,7 +34,7 @@ data class RemoteImportedBundle(
 }
 
 class RemoteBundleImporter(
-    private val client: GitHubReleaseClient,
+    private val client: RemoteReleaseClient,
     private val stager: BundleStager,
     private val limits: ImportLimits = ImportLimits(),
     private val transport:
@@ -75,7 +77,12 @@ class RemoteBundleImporter(
         events: TransactionEventEmitter,
     ): RemoteImportedBundle {
         val staged =
-            stager.stage(transactionId, selectedProfile, events) { partial ->
+            stager.stage(
+                transactionId,
+                selectedProfile,
+                events,
+                expectedVersion = asset.tagName.takeIf { asset.sha256 != null },
+            ) { partial ->
                 ensureSufficientStorage(
                     directory = partial.parentFile ?: partial,
                     requiredBytes = asset.size,
@@ -108,6 +115,9 @@ class RemoteBundleImporter(
                             destination = partial,
                             progress = progress,
                         )
+                if (asset.sha256 != null && asset.sha256 != result.sha256) {
+                    throw BundleValidationException(BundleFailureCode.DOWNLOAD_HASH_MISMATCH)
+                }
                 events.emit(
                     phase = OperationPhase.DOWNLOAD,
                     status = OperationStatus.SUCCEEDED,

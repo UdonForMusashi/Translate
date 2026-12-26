@@ -6,7 +6,7 @@
   a versão instalada registrada e a existência de uma atualização para o
   destino lembrado, incluindo BetterFGO.
 - O botão de consulta atualiza as versões manualmente. O catálogo usa um cache
-  de dez minutos para reduzir consultas e limites da API do GitHub. Falhas de
+  de dez minutos para reduzir consultas aos servidores. Falhas de
   consulta são mostradas, sem afirmar que uma versão desconhecida está atualizada.
 - Região e cliente ficam salvos separadamente por jogo. A instalação continua
   exigindo autorização atual e confirmação de jogo fechado. Uma escolha salva
@@ -30,7 +30,8 @@ uma transferência cancelada não podem restaurar o estado anterior nem o seu
 progresso depois de um novo pedido.
 
 O arquivo parcial é identificado por perfil de pacote e pela identidade exata
-do asset (ID, nome, tamanho e tag). A retomada exige um ETag forte e usa `Range`
+do pacote (SHA-256 para FGO ou ID do GitHub para Blue Archive, mais nome, tamanho
+e versão). A retomada exige um ETag forte e usa `Range`
 e `If-Range`. São aceitos somente intervalos coerentes com o tamanho publicado.
 Se o servidor responde com o arquivo completo, a gravação reinicia do zero.
 Mudanças de pacote, intervalos inválidos e HTTP 416 descartam o parcial.
@@ -43,8 +44,10 @@ do aplicativo pelo Android impede execução automática; a retomada ocorre ao
 abrir o aplicativo e solicitar a continuação. O serviço atende ao timeout do
 Android 15+ e libera seu bloqueio de energia ao encerrar.
 
-Antes de reutilizar o parcial, a Release é consultada novamente. O SHA-256 é
-calculado sobre o arquivo inteiro, incluindo o prefixo reaproveitado. Depois,
+Antes de reutilizar o parcial, o aplicativo consulta novamente a fonte do
+pacote. O SHA-256 é calculado sobre o arquivo inteiro, incluindo o prefixo
+reaproveitado. Para FGO, o download deve corresponder ao hash publicado no
+catálogo do Fate Café. Depois,
 uma cópia privada passa pelo verificador existente de assinatura, manifesto,
 estrutura e hashes de arquivos. O serviço de download não acessa os diretórios
 dos jogos e não instala nada em segundo plano.
@@ -54,13 +57,12 @@ instalação. O cache do catálogo nunca autoriza a instalação de um pacote.
 
 ## Comparação de versões
 
-A versão do manifesto assinado não precisa ter o mesmo texto da tag do GitHub.
-Por isso, novas instalações registram também o ID imutável do asset utilizado,
-associado ao destino e à versão do recibo. O catálogo só afirma que existe uma
-atualização quando essa identidade pode ser comparada com a Release atual.
-Recibos de versões antigas continuam válidos; sem o ID registrado, mostram a
-versão instalada e permitem consultar a versão disponível, sem inventar um
-resultado de comparação. Oficial e BetterFGO permanecem independentes.
+Cada instalação registra a identidade do pacote, associada ao destino e à
+versão do recibo. O SHA-256 do ZIP identifica novas revisões de FGO publicadas
+no mesmo dia. Blue Archive mantém a comparação por ID do asset do GitHub.
+Recibos antigos continuam válidos. Quando o recibo não tem uma identidade
+registrada, o catálogo exibe as versões instalada e disponível. Oficial e
+BetterFGO têm recibos independentes.
 
 ## Validação
 

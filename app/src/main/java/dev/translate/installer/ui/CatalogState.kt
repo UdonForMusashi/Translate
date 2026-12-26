@@ -11,7 +11,7 @@ data class ProfileSummary(
     val checking: Boolean = false,
     val lookupFailure: BundleFailureCode? = null,
     val receiptInvalid: Boolean = false,
-    val installedAssetId: Long? = null,
+    val installedAssetIdentity: String? = null,
 ) {
     val updateAvailable: Boolean
         get() =
@@ -19,6 +19,6 @@ data class ProfileSummary(
                 installedVersion != null &&
                 latest != null &&
                 lookupFailure == null &&
-                installedAssetId != null &&
-                installedAssetId != latest.id
+                installedAssetIdentity != null &&
+                installedAssetIdentity != latest.identity
 }

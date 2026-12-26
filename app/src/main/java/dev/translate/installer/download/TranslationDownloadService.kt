@@ -104,7 +104,7 @@ class TranslationDownloadService : Service() {
     }
 
     private suspend fun runDownload(selected: GameProfile, epoch: Long) {
-        val client = GitHubReleaseClient()
+        val client = RemoteReleaseClient()
         var snapshot = DownloadSnapshot(profile = selected, status = DownloadStatus.CHECKING)
         fun update(value: DownloadSnapshot) {
             snapshot = value
@@ -185,6 +185,7 @@ class TranslationDownloadService : Service() {
                             BundleFailureCode.NETWORK_UNAVAILABLE,
                             BundleFailureCode.DOWNLOAD_FAILED,
                             BundleFailureCode.DOWNLOAD_SIZE_MISMATCH,
+                            BundleFailureCode.DOWNLOAD_HASH_MISMATCH,
                         )
                 if (retryable && attempt < 3) {
                     update(

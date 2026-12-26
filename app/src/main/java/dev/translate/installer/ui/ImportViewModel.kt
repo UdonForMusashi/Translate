@@ -15,9 +15,9 @@ import dev.translate.installer.data.GamePreferences
 import dev.translate.installer.data.importer.BundleStager
 import dev.translate.installer.data.remote.CatalogReleaseCache
 import dev.translate.installer.data.remote.DownloadSnapshot
-import dev.translate.installer.data.remote.GitHubReleaseClient
 import dev.translate.installer.data.remote.RemoteBundleImporter
 import dev.translate.installer.data.remote.RemoteImportedBundle
+import dev.translate.installer.data.remote.RemoteReleaseClient
 import dev.translate.installer.domain.GameProfile
 import dev.translate.installer.download.BackgroundDownloads
 import dev.translate.installer.installer.DirectFileInstaller
@@ -83,6 +83,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     private val applicationContext = application.applicationContext
     private val preferences = GamePreferences(application)
     private val releaseCache = CatalogReleaseCache(application)
+    private val releaseClient = RemoteReleaseClient()
     private var activeGame: GameProfile? = null
     private var catalogJob: Job? = null
     private val accessMode = LegacyDirectAccessPolicy.modeFor(Build.VERSION.SDK_INT)
@@ -104,7 +105,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         )
     private val remoteImporter =
         RemoteBundleImporter(
-            GitHubReleaseClient(),
+            releaseClient,
             bundleStager,
             transport = { profile, asset, destination, progress ->
                 BackgroundDownloads.copyToStaging(
@@ -313,7 +314,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                                     receipt?.bundleVersion,
                                     receipt?.status,
                                     checking = true,
-                                    installedAssetId =
+                                    installedAssetIdentity =
                                         preferences.installedAsset(profile, receipt?.bundleVersion),
                                 )
                             } catch (_: ReceiptStoreException) {
@@ -322,13 +323,32 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                         }
                     }
                 _state.update { it.copy(catalog = receipts) }
-                for (base in listOf(GameProfile.JP, GameProfile.NA, GameProfile.BA)) {
+                val profiles = listOf(GameProfile.JP, GameProfile.NA, GameProfile.BA)
+                val cached = if (force) emptyMap() else profiles.associateWith { releaseCache.read(it) }
+                val fgoCatalog =
+                    if (cached[GameProfile.JP] == null || cached[GameProfile.NA] == null) {
+                        try {
+                            Result.success(releaseClient.fgoCatalog())
+                        } catch (exception: BundleValidationException) {
+                            Result.failure(exception)
+                        }
+                    } else null
+                for (base in profiles) {
                     try {
                         val latest =
-                            (if (!force) releaseCache.read(base) else null)
-                                ?: GitHubReleaseClient().latest(base).also {
-                                    releaseCache.save(base, it)
-                                }
+                            cached[base] ?: run {
+                                val asset =
+                                    if (base == GameProfile.BA) {
+                                        releaseClient.latest(base)
+                                    } else {
+                                        fgoCatalog?.getOrThrow()?.get(base)
+                                            ?: throw BundleValidationException(
+                                                BundleFailureCode.RELEASE_NOT_FOUND,
+                                            )
+                                    }
+                                releaseCache.save(base, asset)
+                                asset
+                            }
                         _state.update { previous ->
                             previous.copy(
                                 catalog =
@@ -546,7 +566,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     preferences.rememberInstalled(
                         profile,
                         installedReceipt.bundleVersion,
-                        readyBundle.releaseAsset.id,
+                        readyBundle.releaseAsset.identity,
                     )
                     emitter.emit(
                         phase = OperationPhase.VERIFY,
@@ -576,7 +596,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                                         (previous.catalog[profile] ?: ProfileSummary()).copy(
                                             installedVersion = installedReceipt.bundleVersion,
                                             receiptStatus = ReceiptStatus.INSTALLED,
-                                            installedAssetId = readyBundle.releaseAsset.id,
+                                            installedAssetIdentity = readyBundle.releaseAsset.identity,
                                         ))
                         )
                     }
@@ -799,7 +819,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                                         (previous.catalog[profile] ?: ProfileSummary()).copy(
                                             installedVersion = null,
                                             receiptStatus = null,
-                                            installedAssetId = null,
+                                            installedAssetIdentity = null,
                                         ))
                         )
                     }

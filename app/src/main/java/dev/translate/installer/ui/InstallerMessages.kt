@@ -11,9 +11,9 @@ import java.util.Locale
 internal fun eventMessage(code: MessageCode): String =
     when (code) {
         MessageCode.PROFILE_SELECTED -> "Perfil selecionado"
-        MessageCode.RELEASE_LOOKUP_STARTED -> "Consultando a última Release pública"
-        MessageCode.RELEASE_LOOKUP_SUCCEEDED -> "Release mais recente encontrada"
-        MessageCode.CACHED_RELEASE_CURRENT -> "O ZIP em cache ainda é a Release mais recente"
+        MessageCode.RELEASE_LOOKUP_STARTED -> "Consultando a tradução mais recente"
+        MessageCode.RELEASE_LOOKUP_SUCCEEDED -> "Pacote mais recente encontrado"
+        MessageCode.CACHED_RELEASE_CURRENT -> "O ZIP em cache ainda é o pacote mais recente"
         MessageCode.CACHED_RELEASE_STALE -> "O ZIP em cache está desatualizado e será substituído"
         MessageCode.CACHE_CLEAR_STARTED -> "Limpando o cache privado"
         MessageCode.CACHE_CLEAR_SUCCEEDED -> "Cache privado removido"
@@ -82,21 +82,23 @@ internal fun shizukuButtonLabel(status: ShizukuGateStatus): String =
 internal fun failureMessage(code: BundleFailureCode): String =
     when (code) {
         BundleFailureCode.NETWORK_UNAVAILABLE ->
-            "Não foi possível conectar ao GitHub. Verifique a internet e tente novamente."
+            "Não foi possível conectar ao servidor de traduções. Verifique a internet e tente novamente."
         BundleFailureCode.RELEASE_NOT_FOUND ->
-            "Ainda não há uma Release publicada para o perfil selecionado."
+            "Ainda não há um pacote publicado para o perfil selecionado."
         BundleFailureCode.RELEASE_RATE_LIMITED ->
-            "O GitHub limitou temporariamente as consultas deste aparelho. Tente mais tarde."
+            "O servidor limitou temporariamente as consultas deste aparelho. Tente mais tarde."
         BundleFailureCode.RELEASE_REQUEST_FAILED ->
-            "O GitHub recusou a consulta da Release. Tente novamente mais tarde."
+            "O servidor de traduções recusou a consulta. Tente novamente mais tarde."
         BundleFailureCode.RELEASE_CHANGED_DURING_DOWNLOAD ->
-            "A Release mudou repetidamente durante o download. O cache antigo foi apagado; tente novamente."
+            "O pacote mudou repetidamente durante o download. O cache antigo foi apagado. Tente novamente."
         BundleFailureCode.RELEASE_RESPONSE_INVALID,
         BundleFailureCode.RELEASE_ASSET_INVALID,
         BundleFailureCode.DOWNLOAD_REDIRECT_INVALID ->
-            "A Release não contém exatamente um ZIP seguro e válido."
+            "O servidor não forneceu um pacote de tradução válido."
         BundleFailureCode.DOWNLOAD_SIZE_MISMATCH ->
             "O tamanho baixado não corresponde ao tamanho publicado; o pacote foi apagado."
+        BundleFailureCode.DOWNLOAD_HASH_MISMATCH ->
+            "O ZIP baixado não corresponde ao SHA-256 publicado. Baixe o pacote novamente."
         BundleFailureCode.DOWNLOAD_FAILED -> "O download não pôde ser concluído com segurança."
         BundleFailureCode.SIGNING_KEY_UNKNOWN ->
             "A chave pública de release ainda não foi configurada. O app recusou o pacote."

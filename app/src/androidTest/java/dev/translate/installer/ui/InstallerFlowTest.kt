@@ -109,7 +109,7 @@ class InstallerFlowTest {
                                     installedVersion = "2026.10",
                                     receiptStatus = ReceiptStatus.INSTALLED,
                                     latest = latest,
-                                    installedAssetId = 21,
+                                    installedAssetIdentity = "github:21",
                                 ),
                         ),
                 )

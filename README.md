@@ -1,8 +1,9 @@
 # Fate Café
 
 Fate Café é um aplicativo Android para baixar e aplicar traduções de jogos.
-O aplicativo consulta as Releases publicadas no GitHub e baixa o ZIP mais
-recente da tradução escolhida.
+O aplicativo baixa a tradução de Fate/Grand Order (NA e JP) pelo catálogo
+[Fate Café](https://translate.sakurasaber.com/v1/catalog.json). Para Blue
+Archive Global, consulta as Releases publicadas no GitHub.
 
 Confira a [nova interface e as capturas do aplicativo](docs/interface.md).
 As [melhorias da versão 0.8.0](docs/downloads-and-catalog.md) incluem catálogo
@@ -21,7 +22,7 @@ Global.
 ## Como usar
 
 É necessário ter conexão com a internet para consultar e baixar a tradução mais
-recente do GitHub.
+recente.
 
 O método de acesso depende da versão do Android:
 

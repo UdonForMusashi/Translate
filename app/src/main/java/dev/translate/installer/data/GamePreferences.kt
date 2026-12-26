@@ -17,21 +17,25 @@ class GamePreferences(context: Context) {
         preferences.edit().putString(key(profile), profile.profileId).apply()
     }
 
-    fun installedAsset(profile: GameProfile, receiptVersion: String?): Long? {
+    fun installedAsset(profile: GameProfile, receiptVersion: String?): String? {
         if (
             receiptVersion == null ||
                 preferences.getString("${profile.profileId}.installed_version", null) !=
                     receiptVersion
         )
             return null
-        return preferences.getLong("${profile.profileId}.installed_asset", 0).takeIf { it > 0 }
+        return preferences.getString("${profile.profileId}.installed_identity", null)
+            ?: preferences.getLong("${profile.profileId}.installed_asset", 0)
+                .takeIf { it > 0 }
+                ?.let { "github:$it" }
     }
 
-    fun rememberInstalled(profile: GameProfile, version: String, assetId: Long) {
+    fun rememberInstalled(profile: GameProfile, version: String, assetIdentity: String) {
         preferences
             .edit()
             .putString("${profile.profileId}.installed_version", version)
-            .putLong("${profile.profileId}.installed_asset", assetId)
+            .putString("${profile.profileId}.installed_identity", assetIdentity)
+            .remove("${profile.profileId}.installed_asset")
             .apply()
     }
 
@@ -40,6 +44,7 @@ class GamePreferences(context: Context) {
             .edit()
             .remove("${profile.profileId}.installed_version")
             .remove("${profile.profileId}.installed_asset")
+            .remove("${profile.profileId}.installed_identity")
             .apply()
     }
 

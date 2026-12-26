@@ -21,7 +21,7 @@ class ResumeCheckpoint(root: File, profile: GameProfile) {
     }
 
     fun prepare(asset: ReleaseAsset): String? {
-        val existing =
+        val storedTag =
             runCatching {
                     if (
                         !metadata.isFile ||
@@ -30,55 +30,41 @@ class ResumeCheckpoint(root: File, profile: GameProfile) {
                             Files.isSymbolicLink(partial.toPath())
                     )
                         return@runCatching null
-                    DataInputStream(metadata.inputStream().buffered()).use {
-                        val stored =
-                            ReleaseAsset(it.readLong(), it.readUTF(), it.readLong(), it.readUTF())
-                        val validator = it.readUTF().takeIf(::strongETag)
+                    DataInputStream(metadata.inputStream().buffered()).use { input ->
                         if (
-                            stored == asset &&
-                                it.read() == -1 &&
-                                partial.isFile &&
-                                partial.length() <= asset.size
-                        )
-                            validator
-                        else null
+                            input.readLong() != (asset.id ?: 0L) ||
+                                input.readUTF() != asset.name ||
+                                input.readLong() != asset.size ||
+                                input.readUTF() != asset.tagName
+                        ) return@use null
+                        val tag = input.readUTF()
+                        if (asset.sha256 != null && input.readUTF() != asset.sha256) return@use null
+                        tag.takeIf { input.read() == -1 }
                     }
                 }
                 .getOrNull()
-        // A complete file can also be reused after the latest release identity was confirmed.
-        val identityMatches =
-            runCatching {
-                    if (
-                        !metadata.isFile ||
-                            metadata.length() > 2048 ||
-                            Files.isSymbolicLink(metadata.toPath()) ||
-                            Files.isSymbolicLink(partial.toPath())
-                    )
-                        return@runCatching false
-                    DataInputStream(metadata.inputStream().buffered()).use {
-                        ReleaseAsset(it.readLong(), it.readUTF(), it.readLong(), it.readUTF()) ==
-                            asset
-                    }
-                }
-                .getOrDefault(false)
+        val validator = storedTag?.takeIf(::strongETag)
         if (
-            !identityMatches ||
+            storedTag == null ||
                 !partial.isFile ||
                 partial.length() > asset.size ||
-                (partial.length() < asset.size && existing == null)
-        )
+                (partial.length() < asset.size && validator == null)
+        ) {
             clear()
-        return existing
+            return null
+        }
+        return validator
     }
 
     fun record(asset: ReleaseAsset, etag: String?) {
         val temporary = File(directory, "identity.tmp")
         DataOutputStream(temporary.outputStream().buffered()).use {
-            it.writeLong(asset.id)
+            it.writeLong(asset.id ?: 0L)
             it.writeUTF(asset.name)
             it.writeLong(asset.size)
             it.writeUTF(asset.tagName)
             it.writeUTF(etag?.takeIf(::strongETag).orEmpty())
+            asset.sha256?.let(it::writeUTF)
         }
         check(!metadata.exists() || metadata.delete())
         check(temporary.renameTo(metadata))

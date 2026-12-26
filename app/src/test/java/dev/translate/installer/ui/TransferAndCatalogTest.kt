@@ -24,16 +24,30 @@ class TransferAndCatalogTest {
                 installedVersion = "signed-version",
                 receiptStatus = ReceiptStatus.INSTALLED,
                 latest = asset,
-                installedAssetId = 2,
+                installedAssetIdentity = asset.identity,
             )
         assertFalse(summary.updateAvailable)
-        assertTrue(summary.copy(installedAssetId = 1).updateAvailable)
-        assertFalse(summary.copy(installedAssetId = null).updateAvailable)
+        assertTrue(summary.copy(installedAssetIdentity = "github:1").updateAvailable)
+        assertFalse(summary.copy(installedAssetIdentity = null).updateAvailable)
         assertFalse(
             summary
-                .copy(receiptStatus = ReceiptStatus.PENDING, installedAssetId = 1)
+                .copy(receiptStatus = ReceiptStatus.PENDING, installedAssetIdentity = "github:1")
                 .updateAvailable
         )
+    }
+
+    @Test
+    fun `change in FGO hash is an update even on the same day`() {
+        val asset = ReleaseAsset(null, "content-jp-20261225.zip", 100, "20261225", "a".repeat(64))
+        val summary = ProfileSummary(
+            installedVersion = asset.tagName,
+            receiptStatus = ReceiptStatus.INSTALLED,
+            latest = asset,
+            installedAssetIdentity = asset.identity,
+        )
+        assertFalse(summary.updateAvailable)
+        assertTrue(summary.copy(latest = asset.copy(sha256 = "b".repeat(64))).updateAvailable)
+        assertTrue(summary.copy(installedAssetIdentity = "github:2").updateAvailable)
     }
 
     @Test

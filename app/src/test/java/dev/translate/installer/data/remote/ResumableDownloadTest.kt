@@ -19,6 +19,7 @@ class ResumableDownloadTest {
     @get:Rule val temporary = TemporaryFolder()
     private val body = "abcdefghij".toByteArray()
     private val asset = ReleaseAsset(11, "bundle.zip", 10, "release-1")
+    private val fgoAsset = ReleaseAsset(null, "content-na-20261225.zip", 10, "20261225", hash(body))
     private val progress = DownloadProgressSink { _, _ -> }
 
     @Test
@@ -33,17 +34,17 @@ class ResumableDownloadTest {
                     mapOf("ETag" to "\"one\"", "Content-Range" to "bytes 4-9/10"),
                 )
             val replies = ArrayDeque(listOf(first, second))
-            val client = GitHubReleaseClient(connectionFactory = { replies.removeFirst() })
+            val client = RemoteReleaseClient(connectionFactory = { replies.removeFirst() })
             try {
-                client.download(GameProfile.NA, asset, checkpoint.partial, progress, checkpoint)
+                client.download(GameProfile.NA, fgoAsset, checkpoint.partial, progress, checkpoint)
                 fail("Expected network failure")
             } catch (e: BundleValidationException) {
                 assertEquals(BundleFailureCode.NETWORK_UNAVAILABLE, e.code)
             }
             assertEquals(4L, checkpoint.partial.length())
-            val restored = ResumeCheckpoint(temporary.root, GameProfile.NA)
+            val restored = ResumeCheckpoint(temporary.root, GameProfile.BETTER_NA)
             val result =
-                client.download(GameProfile.NA, asset, restored.partial, progress, restored)
+                client.download(GameProfile.BETTER_NA, fgoAsset, restored.partial, progress, restored)
             assertEquals("bytes=4-", second.requested["Range"])
             assertEquals("\"one\"", second.requested["If-Range"])
             assertArrayEquals(body, checkpoint.partial.readBytes())
@@ -51,11 +52,100 @@ class ResumableDownloadTest {
         }
 
     @Test
+    fun `FGO downloads the selected catalog ZIP and Blue Archive queries GitHub`() = runBlocking {
+        val requests = mutableListOf<String>()
+        val r2Catalog = """{"schema":1,"packages":{"na":{"version":"${fgoAsset.tagName}","filename":"${fgoAsset.name}","size":${fgoAsset.size},"sha256":"${fgoAsset.sha256}","download":"/v1/na/${fgoAsset.sha256}.zip"}}}"""
+        val ghRelease = """{"tag_name":"release-1","assets":[{"id":11,"name":"bundle.zip","size":10,"state":"uploaded"}]}"""
+        val origin = "https://translate.sakurasaber.com"
+        val catalogUrl = "$origin/v1/catalog.json"
+        val zipUrl = "$origin/v1/na/${fgoAsset.sha256}.zip"
+        val githubUrl = "https://api.github.com/repos/UdonForMusashi/content-ba/releases/latest"
+        val client = RemoteReleaseClient(connectionFactory = { url ->
+            val address = url.toString()
+            requests += address
+            val response = when (address) {
+                catalogUrl -> r2Catalog.toByteArray()
+                zipUrl -> body
+                githubUrl -> ghRelease.toByteArray()
+                else -> error("Unexpected URL $address")
+            }
+            Stub(200, response, emptyMap())
+        })
+        val latest = client.latest(GameProfile.BETTER_NA)
+        assertEquals(fgoAsset, latest)
+        val file = temporary.newFile("translation.zip")
+        assertEquals(fgoAsset.sha256, client.download(GameProfile.BETTER_NA, latest, file, progress).sha256)
+        assertArrayEquals(body, file.readBytes())
+        try {
+            client.latest(GameProfile.JP)
+            fail("Expected the unpublished region to be unavailable")
+        } catch (exception: BundleValidationException) {
+            assertEquals(BundleFailureCode.RELEASE_NOT_FOUND, exception.code)
+        }
+        assertEquals(asset, client.latest(GameProfile.BA))
+        assertEquals(listOf(catalogUrl, zipUrl, catalogUrl, githubUrl), requests)
+    }
+
+    @Test
+    fun `same-day catalog revision replaces the partial when only its hash changes`() = runBlocking {
+        val checkpoint = ResumeCheckpoint(temporary.root, GameProfile.NA)
+        checkpoint.partial.writeBytes(body.copyOfRange(0, 4))
+        checkpoint.record(fgoAsset, "\"old\"")
+        val correctedBody = "ABCDEFGHIJ".toByteArray()
+        val correctedAsset = fgoAsset.copy(sha256 = hash(correctedBody))
+        val response = Stub(200, correctedBody, mapOf("ETag" to "\"new\""))
+        RemoteReleaseClient(connectionFactory = { response })
+            .download(GameProfile.NA, correctedAsset, checkpoint.partial, progress, checkpoint)
+        assertNull(response.requested["Range"])
+        assertArrayEquals(correctedBody, checkpoint.partial.readBytes())
+    }
+
+    @Test
+    fun `R2 hash mismatch rejects downloaded bytes and a complete cached file`() = runBlocking {
+        val checkpoint = ResumeCheckpoint(temporary.root, GameProfile.NA)
+        val wrongBody = "ABCDEFGHIJ".toByteArray()
+        for (cached in listOf(false, true)) {
+            if (cached) {
+                checkpoint.partial.writeBytes(wrongBody)
+                checkpoint.record(fgoAsset, null)
+            }
+            val client = RemoteReleaseClient(connectionFactory = {
+                check(!cached) { "A complete file should be checked locally" }
+                Stub(200, wrongBody, emptyMap())
+            })
+            try {
+                client.download(GameProfile.NA, fgoAsset, checkpoint.partial, progress, checkpoint)
+                fail("Same-sized ZIP with an incorrect hash was accepted")
+            } catch (exception: BundleValidationException) {
+                assertEquals(BundleFailureCode.DOWNLOAD_HASH_MISMATCH, exception.code)
+            }
+            assertFalse(checkpoint.partial.exists())
+        }
+    }
+
+    @Test
+    fun `R2 download rejects redirection even on the catalog host`() = runBlocking {
+        val file = temporary.newFile("translation.zip")
+        val urls = mutableListOf<URL>()
+        val client = RemoteReleaseClient(connectionFactory = {
+            urls += it
+            Stub(302, byteArrayOf(), mapOf("Location" to "/other.zip"))
+        })
+        try {
+            client.download(GameProfile.NA, fgoAsset, file, progress)
+            fail("R2 redirect accepted")
+        } catch (exception: BundleValidationException) {
+            assertEquals(BundleFailureCode.DOWNLOAD_REDIRECT_INVALID, exception.code)
+        }
+        assertEquals(listOf("/v1/na/${fgoAsset.sha256}.zip"), urls.map { it.path })
+    }
+
+    @Test
     fun `server ignoring range replaces the prefix instead of appending`() = runBlocking {
         val checkpoint = prefix()
         val response = Stub(200, body, mapOf("ETag" to "\"two\""))
-        GitHubReleaseClient(connectionFactory = { response })
-            .download(GameProfile.NA, asset, checkpoint.partial, progress, checkpoint)
+        RemoteReleaseClient(connectionFactory = { response })
+            .download(GameProfile.BA, asset, checkpoint.partial, progress, checkpoint)
         assertArrayEquals(body, checkpoint.partial.readBytes())
     }
 
@@ -63,8 +153,8 @@ class ResumableDownloadTest {
     fun `changed release identity discards old bytes before requesting`() = runBlocking {
         val checkpoint = prefix()
         val response = Stub(200, body, mapOf("ETag" to "\"new\""))
-        GitHubReleaseClient(connectionFactory = { response })
-            .download(GameProfile.NA, asset.copy(id = 12), checkpoint.partial, progress, checkpoint)
+        RemoteReleaseClient(connectionFactory = { response })
+            .download(GameProfile.BA, asset.copy(id = 12), checkpoint.partial, progress, checkpoint)
         assertNull(response.requested["Range"])
         assertArrayEquals(body, checkpoint.partial.readBytes())
     }
@@ -79,8 +169,8 @@ class ResumableDownloadTest {
                 mapOf("ETag" to "\"one\"", "Content-Range" to "bytes 3-8/10"),
             )
         try {
-            GitHubReleaseClient(connectionFactory = { response })
-                .download(GameProfile.NA, asset, checkpoint.partial, progress, checkpoint)
+            RemoteReleaseClient(connectionFactory = { response })
+                .download(GameProfile.BA, asset, checkpoint.partial, progress, checkpoint)
             fail("Invalid range accepted")
         } catch (e: BundleValidationException) {
             assertEquals(BundleFailureCode.DOWNLOAD_SIZE_MISMATCH, e.code)
@@ -98,8 +188,8 @@ class ResumableDownloadTest {
                 mapOf("ETag" to "\"two\"", "Content-Range" to "bytes 4-9/10"),
             )
         try {
-            GitHubReleaseClient(connectionFactory = { response })
-                .download(GameProfile.NA, asset, checkpoint.partial, progress, checkpoint)
+            RemoteReleaseClient(connectionFactory = { response })
+                .download(GameProfile.BA, asset, checkpoint.partial, progress, checkpoint)
             fail("Changed range accepted")
         } catch (e: BundleValidationException) {
             assertEquals(BundleFailureCode.DOWNLOAD_SIZE_MISMATCH, e.code)
@@ -112,8 +202,8 @@ class ResumableDownloadTest {
         val checkpoint = prefix()
         checkpoint.record(asset, "W/\"one\"")
         val response = Stub(200, body, emptyMap())
-        GitHubReleaseClient(connectionFactory = { response })
-            .download(GameProfile.NA, asset, checkpoint.partial, progress, checkpoint)
+        RemoteReleaseClient(connectionFactory = { response })
+            .download(GameProfile.BA, asset, checkpoint.partial, progress, checkpoint)
         assertNull(response.requested["Range"])
         assertArrayEquals(body, checkpoint.partial.readBytes())
     }
@@ -122,10 +212,10 @@ class ResumableDownloadTest {
     fun `complete cache is rehashed and reused without another transfer`() = runBlocking {
         val checkpoint = prefix()
         checkpoint.partial.writeBytes(body)
-        val client = GitHubReleaseClient(connectionFactory = { error("Unexpected HTTP transfer") })
+        val client = RemoteReleaseClient(connectionFactory = { error("Unexpected HTTP transfer") })
         assertEquals(
             hash(body),
-            client.download(GameProfile.NA, asset, checkpoint.partial, progress, checkpoint).sha256,
+            client.download(GameProfile.BA, asset, checkpoint.partial, progress, checkpoint).sha256,
         )
     }
 
@@ -133,8 +223,8 @@ class ResumableDownloadTest {
     fun `416 clears prefix so next attempt requests complete resource`() = runBlocking {
         val checkpoint = prefix()
         try {
-            GitHubReleaseClient(connectionFactory = { Stub(416, byteArrayOf(), emptyMap()) })
-                .download(GameProfile.NA, asset, checkpoint.partial, progress, checkpoint)
+            RemoteReleaseClient(connectionFactory = { Stub(416, byteArrayOf(), emptyMap()) })
+                .download(GameProfile.BA, asset, checkpoint.partial, progress, checkpoint)
             fail("416 accepted")
         } catch (e: BundleValidationException) {
             assertEquals(BundleFailureCode.DOWNLOAD_FAILED, e.code)
@@ -147,14 +237,14 @@ class ResumableDownloadTest {
         val checkpoint = prefix()
         var calls = 0
         val client =
-            GitHubReleaseClient(
+            RemoteReleaseClient(
                 connectionFactory = {
                     calls++
                     Stub(302, byteArrayOf(), mapOf("Location" to "https://example.org/bundle"))
                 }
             )
         try {
-            client.download(GameProfile.NA, asset, checkpoint.partial, progress, checkpoint)
+            client.download(GameProfile.BA, asset, checkpoint.partial, progress, checkpoint)
             fail("Unsafe redirect accepted")
         } catch (e: BundleValidationException) {
             assertEquals(BundleFailureCode.DOWNLOAD_REDIRECT_INVALID, e.code)
@@ -163,7 +253,7 @@ class ResumableDownloadTest {
     }
 
     private fun prefix(): ResumeCheckpoint =
-        ResumeCheckpoint(temporary.root, GameProfile.NA).also {
+        ResumeCheckpoint(temporary.root, GameProfile.BA).also {
             it.partial.writeBytes(body.copyOfRange(0, 4))
             it.record(asset, "\"one\"")
         }
@@ -173,9 +263,9 @@ class ResumableDownloadTest {
         val checkpoint = prefix()
         val response = Stub(200, body, mapOf("ETag" to "\"new\""))
         try {
-            GitHubReleaseClient(connectionFactory = { response })
+            RemoteReleaseClient(connectionFactory = { response })
                 .download(
-                    GameProfile.NA,
+                    GameProfile.BA,
                     asset,
                     checkpoint.partial,
                     DownloadProgressSink { _, _ ->
