@@ -37,8 +37,8 @@ class TransferAndCatalogTest {
     }
 
     @Test
-    fun `change in FGO hash is an update even on the same day`() {
-        val asset = ReleaseAsset(null, "content-jp-20261225.zip", 100, "20261225", "a".repeat(64))
+    fun `change in an R2 hash is an update even on the same day`() {
+        val asset = ReleaseAsset(null, "content-ba-20261225.zip", 100, "20261225", "a".repeat(64))
         val summary = ProfileSummary(
             installedVersion = asset.tagName,
             receiptStatus = ReceiptStatus.INSTALLED,

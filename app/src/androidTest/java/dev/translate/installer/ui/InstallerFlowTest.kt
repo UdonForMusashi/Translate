@@ -314,6 +314,40 @@ class InstallerFlowTest {
     }
 
     @Test
+    fun availableUpdateIsThePrimaryActionForAnInstalledTranslation() {
+        val installedAsset = ReleaseAsset(21, "installed.zip", 90_000_000, "2026.10")
+        val latest = ReleaseAsset(22, "latest.zip", 100_000_000, "2026.11")
+        launch(
+            approved()
+                .copy(
+                    rememberedFgo = GameProfile.NA,
+                    catalog =
+                        mapOf(
+                            GameProfile.NA to
+                                ProfileSummary(
+                                    installedVersion = installedAsset.tagName,
+                                    receiptStatus = ReceiptStatus.INSTALLED,
+                                    latest = latest,
+                                    installedAssetIdentity = installedAsset.identity,
+                                )
+                        ),
+                )
+        )
+        openFgo()
+        compose.runOnIdle {
+            ui = ui.copy(isInstalled = true, installationReceipt = receipt(ReceiptStatus.INSTALLED))
+        }
+
+        compose.onNodeWithText("Atualização disponível").assertIsDisplayed()
+        compose.onNodeWithText("Voltar aos jogos").assertDoesNotExist()
+        compose
+            .onNode(hasText("Baixar atualização") and hasClickAction())
+            .assertIsEnabled()
+            .performClick()
+        compose.runOnIdle { assertEquals(1, downloads) }
+    }
+
+    @Test
     fun interruptedReceiptCannotInstallAndNetworkFailureCanRetry() {
         launch(approved())
         chooseVersion()

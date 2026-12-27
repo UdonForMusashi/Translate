@@ -54,24 +54,16 @@ class RemoteReleaseClient(
         it.openConnection() as HttpURLConnection
     },
 ) {
-    suspend fun latest(profile: GameProfile): ReleaseAsset {
-        if (profile.bundleProfile != GameProfile.BA) {
-            return fgoCatalog()[profile.bundleProfile] ?: fail(BundleFailureCode.RELEASE_NOT_FOUND)
-        }
-        val endpoint = URL("$GITHUB_REPOSITORY/releases/latest")
-        return fetchMetadata(endpoint, github = true, maximum = MAX_RELEASE_JSON_BYTES) {
-            parser.parse(it, limits.maxArchiveBytes)
-        }
-    }
+    suspend fun latest(profile: GameProfile): ReleaseAsset =
+        catalog()[profile.bundleProfile] ?: fail(BundleFailureCode.RELEASE_NOT_FOUND)
 
-    suspend fun fgoCatalog(): Map<GameProfile, ReleaseAsset> =
-        fetchMetadata(URL("$R2_ORIGIN/v1/catalog.json"), github = false, maximum = MAX_CATALOG_BYTES) {
-            parser.parseFgoCatalog(it, limits.maxArchiveBytes)
+    suspend fun catalog(): Map<GameProfile, ReleaseAsset> =
+        fetchMetadata(URL("$R2_ORIGIN/v1/catalog.json"), maximum = MAX_CATALOG_BYTES) {
+            parser.parseCatalog(it, limits.maxArchiveBytes)
         }
 
     private suspend fun <T> fetchMetadata(
         endpoint: URL,
-        github: Boolean,
         maximum: Long,
         parse: (ByteArray) -> T,
     ): T =
@@ -81,8 +73,7 @@ class RemoteReleaseClient(
                 val response =
                     openConnection(
                         endpoint,
-                        if (github) GITHUB_JSON_ACCEPT else "application/json",
-                        github,
+                        "application/json",
                     )
                 connection = response
                 when (response.responseCode) {
@@ -113,7 +104,6 @@ class RemoteReleaseClient(
         checkpoint: ResumeCheckpoint? = null,
     ): DownloadResult =
         withContext(Dispatchers.IO) {
-            val github = profile.bundleProfile == GameProfile.BA
             val endpoint = downloadEndpoint(profile.bundleProfile, asset)
             val validator = checkpoint?.prepare(asset)
             val offset =
@@ -128,7 +118,7 @@ class RemoteReleaseClient(
             }
             val connection =
                 try {
-                    openAsset(endpoint, offset, validator, github)
+                    openAsset(endpoint, offset, validator)
                 } catch (exception: CancellationException) {
                     throw exception
                 } catch (exception: BundleValidationException) {
@@ -195,19 +185,14 @@ class RemoteReleaseClient(
 
     private fun downloadEndpoint(profile: GameProfile, asset: ReleaseAsset): URL {
         if (asset.size !in 1..limits.maxArchiveBytes) fail(BundleFailureCode.RELEASE_ASSET_INVALID)
-        if (profile == GameProfile.BA) {
-            val id = asset.id ?: fail(BundleFailureCode.RELEASE_ASSET_INVALID)
-            if (id <= 0 || asset.sha256 != null) fail(BundleFailureCode.RELEASE_ASSET_INVALID)
-            return URL("$GITHUB_REPOSITORY/releases/assets/$id")
-        }
         val hash = asset.sha256 ?: fail(BundleFailureCode.RELEASE_ASSET_INVALID)
         if (
             asset.id != null || !SHA256.matches(hash) ||
-                asset.name != fgoFilename(profile, asset.tagName)
+                asset.name != catalogFilename(profile, asset.tagName)
         ) {
             fail(BundleFailureCode.RELEASE_ASSET_INVALID)
         }
-        return URL(R2_ORIGIN + fgoDownloadPath(profile, hash))
+        return URL(R2_ORIGIN + catalogDownloadPath(profile, hash))
     }
 
     private fun verifyDownloadHash(
@@ -226,57 +211,46 @@ class RemoteReleaseClient(
         initial: URL,
         offset: Long,
         validator: String?,
-        github: Boolean,
     ): HttpURLConnection {
-        var current = initial
-        repeat(MAX_REDIRECTS + 1) { redirectCount ->
-            coroutineContext.ensureActive()
-            val connection =
-                openConnection(current, if (github) GITHUB_BINARY_ACCEPT else "application/zip", github)
-            if (offset > 0 && validator != null) {
-                connection.setRequestProperty("Range", "bytes=$offset-")
-                connection.setRequestProperty("If-Range", validator)
+        coroutineContext.ensureActive()
+        val connection = openConnection(initial, "application/zip")
+        if (offset > 0 && validator != null) {
+            connection.setRequestProperty("Range", "bytes=$offset-")
+            connection.setRequestProperty("If-Range", validator)
+        }
+        val status =
+            try {
+                connection.responseCode
+            } catch (exception: IOException) {
+                connection.disconnect()
+                throw exception
             }
-            val status =
-                try {
-                    connection.responseCode
-                } catch (exception: IOException) {
-                    connection.disconnect()
-                    throw exception
-                }
-            when (status) {
-                HttpURLConnection.HTTP_OK,
-                HttpURLConnection.HTTP_PARTIAL,
-                416 -> return connection
-                HttpURLConnection.HTTP_MOVED_PERM,
-                HttpURLConnection.HTTP_MOVED_TEMP,
-                HTTP_SEE_OTHER,
-                HTTP_TEMPORARY_REDIRECT,
-                HTTP_PERMANENT_REDIRECT -> {
-                    val location = connection.getHeaderField("Location")
-                    connection.disconnect()
-                    if (!github || redirectCount >= MAX_REDIRECTS || location.isNullOrBlank()) {
-                        fail(BundleFailureCode.DOWNLOAD_REDIRECT_INVALID)
-                    }
-                    current = URL(current, location)
-                    validateRemoteUrl(current)
-                }
-                HttpURLConnection.HTTP_NOT_FOUND -> {
-                    connection.disconnect()
-                    fail(BundleFailureCode.RELEASE_ASSET_INVALID)
-                }
-                HTTP_RATE_LIMITED,
-                HTTP_TOO_MANY_REQUESTS -> {
-                    connection.disconnect()
-                    fail(BundleFailureCode.RELEASE_RATE_LIMITED)
-                }
-                else -> {
-                    connection.disconnect()
-                    fail(BundleFailureCode.DOWNLOAD_FAILED)
-                }
+        when (status) {
+            HttpURLConnection.HTTP_OK,
+            HttpURLConnection.HTTP_PARTIAL,
+            416 -> return connection
+            HttpURLConnection.HTTP_MOVED_PERM,
+            HttpURLConnection.HTTP_MOVED_TEMP,
+            HTTP_SEE_OTHER,
+            HTTP_TEMPORARY_REDIRECT,
+            HTTP_PERMANENT_REDIRECT -> {
+                connection.disconnect()
+                fail(BundleFailureCode.DOWNLOAD_REDIRECT_INVALID)
+            }
+            HttpURLConnection.HTTP_NOT_FOUND -> {
+                connection.disconnect()
+                fail(BundleFailureCode.RELEASE_ASSET_INVALID)
+            }
+            HTTP_RATE_LIMITED,
+            HTTP_TOO_MANY_REQUESTS -> {
+                connection.disconnect()
+                fail(BundleFailureCode.RELEASE_RATE_LIMITED)
+            }
+            else -> {
+                connection.disconnect()
+                fail(BundleFailureCode.DOWNLOAD_FAILED)
             }
         }
-        fail(BundleFailureCode.DOWNLOAD_REDIRECT_INVALID)
     }
 
     private suspend fun downloadBody(
@@ -334,8 +308,8 @@ class RemoteReleaseClient(
         return DownloadResult(digest.digest().toHex(), processed)
     }
 
-    private fun openConnection(url: URL, accept: String, github: Boolean): HttpURLConnection {
-        validateRemoteUrl(url, if (github) GITHUB_HOSTS else setOf(R2_HOST))
+    private fun openConnection(url: URL, accept: String): HttpURLConnection {
+        validateRemoteUrl(url)
         return connectionFactory(url).apply {
             requestMethod = "GET"
             instanceFollowRedirects = false
@@ -344,7 +318,6 @@ class RemoteReleaseClient(
             useCaches = false
             doInput = true
             setRequestProperty("Accept", accept)
-            if (github) setRequestProperty("X-GitHub-Api-Version", API_VERSION)
             setRequestProperty("User-Agent", USER_AGENT)
             setRequestProperty("Accept-Encoding", "identity")
         }
@@ -388,14 +361,9 @@ class RemoteReleaseClient(
     }
 
     private companion object {
-        const val GITHUB_REPOSITORY = "https://api.github.com/repos/UdonForMusashi/content-ba"
-        const val API_VERSION = "2022-11-28"
         val USER_AGENT = "FateCafe/${BuildConfig.VERSION_NAME}"
-        const val GITHUB_JSON_ACCEPT = "application/vnd.github+json"
-        const val GITHUB_BINARY_ACCEPT = "application/octet-stream"
         const val CONNECT_TIMEOUT_MS = 15_000
         const val READ_TIMEOUT_MS = 30_000
-        const val MAX_REDIRECTS = 5
         const val PROGRESS_INTERVAL_NANOS = 250_000_000L
         const val HTTP_SEE_OTHER = 303
         const val HTTP_TEMPORARY_REDIRECT = 307
@@ -406,34 +374,7 @@ class RemoteReleaseClient(
 }
 
 class ReleaseMetadataParser {
-    fun parse(bytes: ByteArray, maxArchiveBytes: Long): ReleaseAsset =
-        parseJson(bytes, MAX_RELEASE_JSON_BYTES) { reader ->
-            var tagName: String? = null
-            var assets: List<ParsedAsset>? = null
-            reader.readObject { name ->
-                when (name) {
-                    "tag_name" -> tagName = reader.readLimitedString(MAX_TAG_LENGTH)
-                    "assets" -> assets = reader.readAssets()
-                    else -> reader.skipValue()
-                }
-            }
-            val tag = tagName ?: invalid()
-            if (!SAFE_TAG_NAME.matches(tag)) invalid()
-            val releaseAssets = assets ?: invalid()
-            if (releaseAssets.size != 1) invalidAsset()
-            val asset = releaseAssets.single()
-            if (
-                asset.id <= 0 ||
-                    asset.size !in 1..maxArchiveBytes ||
-                    asset.state != "uploaded" ||
-                    !SAFE_ZIP_NAME.matches(asset.name)
-            ) {
-                invalidAsset()
-            }
-            ReleaseAsset(asset.id, asset.name, asset.size, tag)
-        }
-
-    fun parseFgoCatalog(bytes: ByteArray, maxArchiveBytes: Long): Map<GameProfile, ReleaseAsset> =
+    fun parseCatalog(bytes: ByteArray, maxArchiveBytes: Long): Map<GameProfile, ReleaseAsset> =
         parseJson(bytes, MAX_CATALOG_BYTES) { reader ->
             var schema: Long? = null
             var packages: Map<GameProfile, ReleaseAsset>? = null
@@ -445,9 +386,11 @@ class ReleaseMetadataParser {
                         reader.readObject { region ->
                             when (region) {
                                 "na" ->
-                                    entries[GameProfile.NA] = reader.readFgoAsset(GameProfile.NA, maxArchiveBytes)
+                                    entries[GameProfile.NA] = reader.readCatalogAsset(GameProfile.NA, maxArchiveBytes)
                                 "jp" ->
-                                    entries[GameProfile.JP] = reader.readFgoAsset(GameProfile.JP, maxArchiveBytes)
+                                    entries[GameProfile.JP] = reader.readCatalogAsset(GameProfile.JP, maxArchiveBytes)
+                                "ba" ->
+                                    entries[GameProfile.BA] = reader.readCatalogAsset(GameProfile.BA, maxArchiveBytes)
                                 else -> reader.skipValue()
                             }
                         }
@@ -460,7 +403,7 @@ class ReleaseMetadataParser {
             packages ?: invalid()
         }
 
-    private fun JsonReader.readFgoAsset(profile: GameProfile, maxArchiveBytes: Long): ReleaseAsset {
+    private fun JsonReader.readCatalogAsset(profile: GameProfile, maxArchiveBytes: Long): ReleaseAsset {
         var version: String? = null
         var filename: String? = null
         var size: Long? = null
@@ -482,8 +425,8 @@ class ReleaseMetadataParser {
         val name = filename ?: invalidAsset()
         if (
             !DAILY_VERSION.matches(date) || bytes !in 1..maxArchiveBytes ||
-                !SHA256.matches(hash) || name != fgoFilename(profile, date) ||
-                download != fgoDownloadPath(profile, hash)
+                !SHA256.matches(hash) || name != catalogFilename(profile, date) ||
+                download != catalogDownloadPath(profile, hash)
         ) {
             invalidAsset()
         }
@@ -512,40 +455,6 @@ class ReleaseMetadataParser {
         } catch (exception: Exception) {
             fail(BundleFailureCode.RELEASE_RESPONSE_INVALID, exception)
         }
-    }
-
-    private fun JsonReader.readAssets(): List<ParsedAsset> {
-        if (peek() != JsonToken.BEGIN_ARRAY) invalid()
-        beginArray()
-        val assets = mutableListOf<ParsedAsset>()
-        while (hasNext()) {
-            if (assets.size >= MAX_ASSETS) invalidAsset()
-            assets += readAsset()
-        }
-        endArray()
-        return assets
-    }
-
-    private fun JsonReader.readAsset(): ParsedAsset {
-        var id: Long? = null
-        var name: String? = null
-        var size: Long? = null
-        var state: String? = null
-        readObject { field ->
-            when (field) {
-                "id" -> id = readUnsignedLong()
-                "name" -> name = readLimitedString(MAX_ASSET_NAME_LENGTH)
-                "size" -> size = readUnsignedLong()
-                "state" -> state = readLimitedString(MAX_STATE_LENGTH)
-                else -> skipValue()
-            }
-        }
-        return ParsedAsset(
-            id = id ?: invalid(),
-            name = name ?: invalid(),
-            size = size ?: invalid(),
-            state = state ?: invalid(),
-        )
     }
 
     private inline fun JsonReader.readObject(readField: (String) -> Unit) {
@@ -578,25 +487,13 @@ class ReleaseMetadataParser {
 
     private fun invalidAsset(): Nothing = fail(BundleFailureCode.RELEASE_ASSET_INVALID)
 
-    private data class ParsedAsset(
-        val id: Long,
-        val name: String,
-        val size: Long,
-        val state: String,
-    )
-
     private companion object {
-        const val MAX_ASSETS = 32
-        const val MAX_TAG_LENGTH = 128
         const val MAX_ASSET_NAME_LENGTH = 128
-        const val MAX_STATE_LENGTH = 32
         val UNSIGNED_INTEGER = Regex("0|[1-9][0-9]*")
-        val SAFE_TAG_NAME = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
-        val SAFE_ZIP_NAME = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,123}\\.zip", RegexOption.IGNORE_CASE)
     }
 }
 
-internal fun validateRemoteUrl(url: URL, allowedHosts: Set<String> = GITHUB_HOSTS) {
+internal fun validateRemoteUrl(url: URL, allowedHosts: Set<String> = setOf(R2_HOST)) {
     val uri =
         try {
             URI(url.toString())
@@ -620,14 +517,12 @@ private fun fail(code: BundleFailureCode, cause: Throwable? = null): Nothing =
 
 private const val R2_HOST = "translate.sakurasaber.com"
 private const val R2_ORIGIN = "https://$R2_HOST"
-private const val MAX_RELEASE_JSON_BYTES = 1L * 1024 * 1024
 private const val MAX_CATALOG_BYTES = 64L * 1024
-private val GITHUB_HOSTS = setOf("api.github.com", "release-assets.githubusercontent.com")
 private val DAILY_VERSION = Regex("[0-9]{8}")
 internal val SHA256 = Regex("[0-9a-f]{64}")
 
-private fun fgoFilename(profile: GameProfile, date: String) =
+private fun catalogFilename(profile: GameProfile, date: String) =
     "content-${profile.name.lowercase()}-$date.zip"
 
-private fun fgoDownloadPath(profile: GameProfile, sha256: String) =
+private fun catalogDownloadPath(profile: GameProfile, sha256: String) =
     "/v1/${profile.name.lowercase()}/$sha256.zip"

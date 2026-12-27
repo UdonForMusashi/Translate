@@ -11,8 +11,8 @@ android {
         applicationId = "dev.translate.installer"
         minSdk = 24
         targetSdk = 36
-        versionCode = 14
-        versionName = "0.8.1"
+        versionCode = 15
+        versionName = "0.8.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
     }

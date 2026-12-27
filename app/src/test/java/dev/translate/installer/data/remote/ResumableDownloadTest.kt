@@ -18,7 +18,7 @@ import org.junit.rules.TemporaryFolder
 class ResumableDownloadTest {
     @get:Rule val temporary = TemporaryFolder()
     private val body = "abcdefghij".toByteArray()
-    private val asset = ReleaseAsset(11, "bundle.zip", 10, "release-1")
+    private val asset = ReleaseAsset(null, "content-ba-20261225.zip", 10, "20261225", hash(body))
     private val fgoAsset = ReleaseAsset(null, "content-na-20261225.zip", 10, "20261225", hash(body))
     private val progress = DownloadProgressSink { _, _ -> }
 
@@ -52,21 +52,19 @@ class ResumableDownloadTest {
         }
 
     @Test
-    fun `FGO downloads the selected catalog ZIP and Blue Archive queries GitHub`() = runBlocking {
+    fun `FGO and Blue Archive download their selected R2 catalog ZIPs`() = runBlocking {
         val requests = mutableListOf<String>()
-        val r2Catalog = """{"schema":1,"packages":{"na":{"version":"${fgoAsset.tagName}","filename":"${fgoAsset.name}","size":${fgoAsset.size},"sha256":"${fgoAsset.sha256}","download":"/v1/na/${fgoAsset.sha256}.zip"}}}"""
-        val ghRelease = """{"tag_name":"release-1","assets":[{"id":11,"name":"bundle.zip","size":10,"state":"uploaded"}]}"""
+        val r2Catalog = """{"schema":1,"packages":{"na":{"version":"${fgoAsset.tagName}","filename":"${fgoAsset.name}","size":${fgoAsset.size},"sha256":"${fgoAsset.sha256}","download":"/v1/na/${fgoAsset.sha256}.zip"},"ba":{"version":"${asset.tagName}","filename":"${asset.name}","size":${asset.size},"sha256":"${asset.sha256}","download":"/v1/ba/${asset.sha256}.zip"}}}"""
         val origin = "https://translate.sakurasaber.com"
         val catalogUrl = "$origin/v1/catalog.json"
         val zipUrl = "$origin/v1/na/${fgoAsset.sha256}.zip"
-        val githubUrl = "https://api.github.com/repos/UdonForMusashi/content-ba/releases/latest"
+        val baZipUrl = "$origin/v1/ba/${asset.sha256}.zip"
         val client = RemoteReleaseClient(connectionFactory = { url ->
             val address = url.toString()
             requests += address
             val response = when (address) {
                 catalogUrl -> r2Catalog.toByteArray()
-                zipUrl -> body
-                githubUrl -> ghRelease.toByteArray()
+                zipUrl, baZipUrl -> body
                 else -> error("Unexpected URL $address")
             }
             Stub(200, response, emptyMap())
@@ -83,7 +81,22 @@ class ResumableDownloadTest {
             assertEquals(BundleFailureCode.RELEASE_NOT_FOUND, exception.code)
         }
         assertEquals(asset, client.latest(GameProfile.BA))
-        assertEquals(listOf(catalogUrl, zipUrl, catalogUrl, githubUrl), requests)
+        val baFile = temporary.newFile("blue-archive.zip")
+        assertEquals(asset.sha256, client.download(GameProfile.BA, asset, baFile, progress).sha256)
+        assertArrayEquals(body, baFile.readBytes())
+        assertEquals(listOf(catalogUrl, zipUrl, catalogUrl, catalogUrl, baZipUrl), requests)
+    }
+
+    @Test
+    fun `Blue Archive rejects the legacy GitHub asset identity`() = runBlocking {
+        val legacy = ReleaseAsset(11, "content-ba-20261225.zip", 10, "20261225")
+        val client = RemoteReleaseClient(connectionFactory = { error("Unexpected HTTP request") })
+        try {
+            client.download(GameProfile.BA, legacy, temporary.newFile("legacy.zip"), progress)
+            fail("Legacy GitHub asset accepted")
+        } catch (exception: BundleValidationException) {
+            assertEquals(BundleFailureCode.RELEASE_ASSET_INVALID, exception.code)
+        }
     }
 
     @Test
@@ -152,11 +165,13 @@ class ResumableDownloadTest {
     @Test
     fun `changed release identity discards old bytes before requesting`() = runBlocking {
         val checkpoint = prefix()
-        val response = Stub(200, body, mapOf("ETag" to "\"new\""))
+        val changedBody = "ABCDEFGHIJ".toByteArray()
+        val changedAsset = asset.copy(sha256 = hash(changedBody))
+        val response = Stub(200, changedBody, mapOf("ETag" to "\"new\""))
         RemoteReleaseClient(connectionFactory = { response })
-            .download(GameProfile.BA, asset.copy(id = 12), checkpoint.partial, progress, checkpoint)
+            .download(GameProfile.BA, changedAsset, checkpoint.partial, progress, checkpoint)
         assertNull(response.requested["Range"])
-        assertArrayEquals(body, checkpoint.partial.readBytes())
+        assertArrayEquals(changedBody, checkpoint.partial.readBytes())
     }
 
     @Test
@@ -287,7 +302,7 @@ class ResumableDownloadTest {
         private val bytes: ByteArray,
         private val headers: Map<String, String>,
         private val failAt: Int? = null,
-    ) : HttpURLConnection(URL("https://api.github.com/test")) {
+    ) : HttpURLConnection(URL("https://translate.sakurasaber.com/test")) {
         val requested = mutableMapOf<String, String>()
 
         override fun setRequestProperty(key: String, value: String) {

@@ -17,11 +17,8 @@ class CatalogReleaseCache(context: Context) {
         val tag = preferences.getString("$key.tag", null) ?: return null
         val hash = preferences.getString("$key.sha256", null)
         if (size <= 0) return null
-        return if (profile.bundleProfile == GameProfile.BA) {
-            ReleaseAsset(id, name, size, tag).takeIf { id > 0 }
-        } else {
-            ReleaseAsset(null, name, size, tag, hash).takeIf { hash != null && SHA256.matches(hash) }
-        }
+        return ReleaseAsset(null, name, size, tag, hash)
+            .takeIf { id == 0L && hash != null && SHA256.matches(hash) }
     }
 
     fun save(profile: GameProfile, asset: ReleaseAsset) {

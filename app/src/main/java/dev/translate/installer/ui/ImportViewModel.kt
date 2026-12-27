@@ -325,10 +325,10 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 _state.update { it.copy(catalog = receipts) }
                 val profiles = listOf(GameProfile.JP, GameProfile.NA, GameProfile.BA)
                 val cached = if (force) emptyMap() else profiles.associateWith { releaseCache.read(it) }
-                val fgoCatalog =
-                    if (cached[GameProfile.JP] == null || cached[GameProfile.NA] == null) {
+                val remoteCatalog =
+                    if (profiles.any { cached[it] == null }) {
                         try {
-                            Result.success(releaseClient.fgoCatalog())
+                            Result.success(releaseClient.catalog())
                         } catch (exception: BundleValidationException) {
                             Result.failure(exception)
                         }
@@ -338,14 +338,10 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                         val latest =
                             cached[base] ?: run {
                                 val asset =
-                                    if (base == GameProfile.BA) {
-                                        releaseClient.latest(base)
-                                    } else {
-                                        fgoCatalog?.getOrThrow()?.get(base)
-                                            ?: throw BundleValidationException(
-                                                BundleFailureCode.RELEASE_NOT_FOUND,
-                                            )
-                                    }
+                                    remoteCatalog?.getOrThrow()?.get(base)
+                                        ?: throw BundleValidationException(
+                                            BundleFailureCode.RELEASE_NOT_FOUND,
+                                        )
                                 releaseCache.save(base, asset)
                                 asset
                             }

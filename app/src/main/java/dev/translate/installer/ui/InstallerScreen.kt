@@ -62,6 +62,7 @@ internal fun InstallerScreen(
         selected != null &&
             state.isInstalled &&
             state.installationReceipt?.status == ReceiptStatus.INSTALLED
+    val updateAvailable = selected?.let { state.catalog[it]?.updateAvailable } == true
     val scroll = rememberScrollState()
 
     // A revoked permission must never leave controls for later steps on screen.
@@ -147,7 +148,7 @@ internal fun InstallerScreen(
                                 PrimaryAction("Continuar", enabled = approved && selected != null) {
                                     step = 2
                                 }
-                            installed && state.importedBundle == null ->
+                            installed && state.importedBundle == null && !updateAvailable ->
                                 PrimaryAction("Voltar aos jogos", onClick = onBackToCatalog)
                             state.installationReceipt?.status == ReceiptStatus.PENDING -> {
                                 PrimaryAction("Revisar instalação interrompida") {
@@ -176,6 +177,7 @@ internal fun InstallerScreen(
                                                 setOf(DownloadStatus.IDLE, DownloadStatus.CANCELLED)
                                     )
                                         "Continuar download"
+                                    else if (updateAvailable) "Baixar atualização"
                                     else "Baixar tradução",
                                     enabled = approved && selected != null,
                                     onClick = onDownloadLatest,
@@ -232,6 +234,7 @@ internal fun InstallerScreen(
                             onChangeVersion = { step = 1 },
                             onRemove = { confirmRemoval = true },
                             onDownloadLatest = onDownloadLatest,
+                            updateAvailable = updateAvailable,
                         )
                 }
             }
@@ -470,6 +473,7 @@ private fun InstallStep(
     onChangeVersion: () -> Unit,
     onRemove: () -> Unit,
     onDownloadLatest: () -> Unit,
+    updateAvailable: Boolean,
 ) {
     val installed =
         state.isInstalled && state.installationReceipt?.status == ReceiptStatus.INSTALLED
@@ -487,6 +491,11 @@ private fun InstallStep(
                 if (state.currentPhase == OperationPhase.DOWNLOAD)
                     "O download continua em segundo plano. Acompanhe pela notificação."
                 else "Mantenha o jogo fechado e o Fate Café aberto.",
+            )
+        installed && state.importedBundle == null && updateAvailable ->
+            SectionHeading(
+                "Atualização disponível",
+                "Baixe a versão mais recente da tradução para ${game.title}.",
             )
         installed && state.importedBundle == null ->
             SectionHeading("Tudo pronto para jogar", "A tradução está instalada em ${game.title}.")
@@ -595,6 +604,13 @@ private fun InstallStep(
                     "Remova os arquivos reconhecidos da instalação anterior antes de tentar novamente.",
                     error = true,
                 )
+            installed && state.importedBundle == null && updateAvailable -> {
+                Notice(
+                    "Atualização disponível",
+                    "A versão mais recente está pronta para baixar e substituir a tradução instalada.",
+                    info = true,
+                )
+            }
             installed && state.importedBundle == null -> {
                 Notice("Tradução instalada e verificada", "Você já pode abrir o jogo.")
                 TextButton(onDownloadLatest) { Text("Buscar atualização da tradução") }

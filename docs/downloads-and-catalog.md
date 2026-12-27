@@ -30,8 +30,8 @@ uma transferência cancelada não podem restaurar o estado anterior nem o seu
 progresso depois de um novo pedido.
 
 O arquivo parcial é identificado por perfil de pacote e pela identidade exata
-do pacote (SHA-256 para FGO ou ID do GitHub para Blue Archive, mais nome, tamanho
-e versão). A retomada exige um ETag forte e usa `Range`
+do pacote (SHA-256, nome, tamanho e versão para FGO e Blue Archive). A retomada
+exige um ETag forte e usa `Range`
 e `If-Range`. São aceitos somente intervalos coerentes com o tamanho publicado.
 Se o servidor responde com o arquivo completo, a gravação reinicia do zero.
 Mudanças de pacote, intervalos inválidos e HTTP 416 descartam o parcial.
@@ -46,8 +46,8 @@ Android 15+ e libera seu bloqueio de energia ao encerrar.
 
 Antes de reutilizar o parcial, o aplicativo consulta novamente a fonte do
 pacote. O SHA-256 é calculado sobre o arquivo inteiro, incluindo o prefixo
-reaproveitado. Para FGO, o download deve corresponder ao hash publicado no
-catálogo do Fate Café. Depois,
+reaproveitado. Para FGO e Blue Archive, o download deve corresponder ao hash
+publicado no catálogo do Fate Café. Depois,
 uma cópia privada passa pelo verificador existente de assinatura, manifesto,
 estrutura e hashes de arquivos. O serviço de download não acessa os diretórios
 dos jogos e não instala nada em segundo plano.
@@ -58,8 +58,9 @@ instalação. O cache do catálogo nunca autoriza a instalação de um pacote.
 ## Comparação de versões
 
 Cada instalação registra a identidade do pacote, associada ao destino e à
-versão do recibo. O SHA-256 do ZIP identifica novas revisões de FGO publicadas
-no mesmo dia. Blue Archive mantém a comparação por ID do asset do GitHub.
+versão do recibo. O SHA-256 do ZIP identifica novas revisões de FGO ou Blue
+Archive publicadas no mesmo dia. Um recibo antigo do Blue Archive baseado no
+ID do GitHub é considerado desatualizado na primeira consulta ao R2.
 Recibos antigos continuam válidos. Quando o recibo não tem uma identidade
 registrada, o catálogo exibe as versões instalada e disponível. Oficial e
 BetterFGO têm recibos independentes.
