@@ -75,7 +75,7 @@ internal fun DubbingStep(
     when {
         error == "VOICE_BACKUP_INVALID" ->
             Notice("Cópia de voz ausente ou danificada",
-                "A restauração foi interrompida. Recupere a cópia anterior antes de tentar novamente.",
+                "Não foi possível verificar o áudio anterior. Os arquivos do jogo foram preservados.",
                 error = true)
         state.installationReceipt?.status == ReceiptStatus.PENDING ->
             Notice("Instalação interrompida", "Revise a dublagem antes de tentar novamente.", error = true)
@@ -100,7 +100,11 @@ internal fun DubbingStep(
         ) {
             Checkbox(state.gameClosedConfirmed, onCheckedChange = null)
             val client = if (profile.isBetterFgo) "BetterFGO" else "Fate/Grand Order"
-            Text("Fechei o $client (${profile.regionCode})")
+            Column {
+                Text("Fechei o $client (${profile.regionCode})")
+                Text("Para preservar as vozes anteriores, remova a dublagem antes de desinstalar o Fate Café ou limpar seus dados.",
+                    style = MaterialTheme.typography.bodySmall, color = CafeMuted)
+            }
         }
         state.isInstalled -> {
             Text(if (summary?.updateAvailable == true) "Atualização disponível" else "Dublagem instalada",

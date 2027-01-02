@@ -47,6 +47,7 @@ class PrivilegedInstallerService : IPrivilegedInstallerService.Stub {
         size: Long,
         sha256: String?,
         callback: IInstallProgressCallback?,
+        backups: IVoiceBackups?,
     ): Int {
         if (!isCallerValid()) return InstallError.INVALID_CALLER.serviceCode
         val descriptor = source ?: return InstallError.RECEIPT_INVALID.serviceCode
@@ -60,6 +61,7 @@ class PrivilegedInstallerService : IPrivilegedInstallerService.Stub {
                         size,
                         sha256.requireArgument(InstallError.RECEIPT_INVALID),
                         callback.asProgress(),
+                        backups?.let(::RemoteVoiceBackups),
                     )
                 }
             }
@@ -87,6 +89,7 @@ class PrivilegedInstallerService : IPrivilegedInstallerService.Stub {
         sizes: LongArray?,
         sha256: Array<out String>?,
         callback: IInstallProgressCallback?,
+        backups: IVoiceBackups?,
     ): Int {
         if (!isCallerValid()) return InstallError.INVALID_CALLER.serviceCode
         return remoteResult {
@@ -94,6 +97,24 @@ class PrivilegedInstallerService : IPrivilegedInstallerService.Stub {
                 PrivilegedProfiles.fromCode(profileCode),
                 records(fileNames, sizes, sha256),
                 callback.asProgress(),
+                backups?.let(::RemoteVoiceBackups),
+            )
+        }
+    }
+
+    override fun verifyVoiceBackups(
+        profileCode: Int,
+        fileNames: Array<out String>?,
+        sizes: LongArray?,
+        sha256: Array<out String>?,
+        backups: IVoiceBackups?,
+    ): Int {
+        if (!isCallerValid()) return InstallError.INVALID_CALLER.serviceCode
+        return remoteResult {
+            engine.verifyVoiceBackups(
+                PrivilegedProfiles.fromCode(profileCode),
+                records(fileNames, sizes, sha256),
+                RemoteVoiceBackups(backups ?: invalidBackup()),
             )
         }
     }

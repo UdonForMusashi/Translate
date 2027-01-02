@@ -577,6 +577,14 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                         return@launch
                     }
 
+                    if (profile.isDubbing && previousReceipt != null) {
+                        try {
+                            fileInstaller.verifyVoiceBackups(profile, previousReceipt.files)
+                        } catch (error: InstallerException) {
+                            operationFailed(emitter, OperationPhase.PRECHECK, error.reasonCode)
+                            return@launch
+                        }
+                    }
                     val receipt =
                         InstallationReceipt.pendingUpdate(
                             profile,

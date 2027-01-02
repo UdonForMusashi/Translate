@@ -25,6 +25,8 @@ class InstallerException(val reasonCode: String, cause: Throwable? = null) :
     Exception(reasonCode, cause)
 
 interface FileInstaller {
+    suspend fun verifyVoiceBackups(profile: GameProfile, files: List<InstalledFileRecord>)
+
     suspend fun probe(
         profile: GameProfile,
         requiredBytes: Long,

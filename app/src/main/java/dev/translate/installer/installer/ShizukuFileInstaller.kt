@@ -10,6 +10,8 @@ import dev.translate.installer.BuildConfig
 import dev.translate.installer.domain.GameProfile
 import dev.translate.installer.privileged.IInstallProgressCallback
 import dev.translate.installer.privileged.IPrivilegedInstallerService
+import dev.translate.installer.privileged.PrivateVoiceBackups
+import dev.translate.installer.privileged.VoiceBackupBridge
 import dev.translate.installer.privileged.PrivilegedInstallerService
 import dev.translate.installer.privileged.TransactionalFileEngine
 import dev.translate.installer.security.VerifiedBundle
@@ -27,6 +29,22 @@ import kotlin.coroutines.resumeWithException
 
 class ShizukuFileInstaller(context: Context) : FileInstaller {
     private val applicationContext = context.applicationContext
+
+    private fun backups(profile: GameProfile) = if (profile.isDubbing) {
+        VoiceBackupBridge(PrivateVoiceBackups(applicationContext.noBackupFilesDir, profile))
+    } else null
+
+    override suspend fun verifyVoiceBackups(profile: GameProfile, files: List<InstalledFileRecord>) =
+        withService { service ->
+            validateReceiptFiles(profile, files)
+            requireSuccess(service.verifyVoiceBackups(
+                profile.toPrivilegedCode(),
+                files.map { it.name }.toTypedArray(),
+                files.map { it.size }.toLongArray(),
+                files.map { it.sha256 }.toTypedArray(),
+                backups(profile) ?: throw InstallerException("INVALID_PROFILE"),
+            ))
+        }
 
     override suspend fun probe(
         profile: GameProfile,
@@ -50,6 +68,7 @@ class ShizukuFileInstaller(context: Context) : FileInstaller {
         val files = bundle.manifest.files
         val names = files.map { it.name }
         val callback = progressCallback(profile, names.toSet(), progress)
+        val backups = backups(profile)
         requireSuccess(service.probe(
             profile.toPrivilegedCode(),
             bundle.manifest.uncompressedSize,
@@ -70,6 +89,7 @@ class ShizukuFileInstaller(context: Context) : FileInstaller {
                     declared.size,
                     declared.sha256,
                     callback,
+                    backups,
                 ))
             }
         }
@@ -95,6 +115,7 @@ class ShizukuFileInstaller(context: Context) : FileInstaller {
             files.map { it.size }.toLongArray(),
             files.map { it.sha256 }.toTypedArray(),
             progressCallback(profile, files.map { it.name }.toSet(), progress),
+            backups(profile),
         ))
     }
 
@@ -239,7 +260,7 @@ class ShizukuFileInstaller(context: Context) : FileInstaller {
 
     private companion object {
         const val USER_SERVICE_TAG = "fate-cafe-v10"
-        const val USER_SERVICE_VERSION = 11
+        const val USER_SERVICE_VERSION = 12
         const val BIND_TIMEOUT_MS = 15_000L
         const val MAX_FILES = 4_094
         const val MAX_HASHES_PER_NAME = 2

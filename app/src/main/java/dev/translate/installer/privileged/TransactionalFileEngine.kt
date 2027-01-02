@@ -149,6 +149,7 @@ internal class TransactionalFileEngine(
         expectedSize: Long,
         expectedSha256: String,
         progress: InstallProgress,
+        backups: VoiceBackups? = null,
     ) = guarded {
         val record = validateRecord(profile, fileName, expectedSize, expectedSha256)
         val root = requireRoot(profile)
@@ -161,12 +162,30 @@ internal class TransactionalFileEngine(
         } else if (!profile.contentPolicy.mayCreateMissingFile(record.name)) {
             throw InstallEngineException(InstallError.TARGET_FILE_MISSING)
         }
-        ensureSpace(targetDirectory, record.size, reclaimableBytes = 0)
-
         val originalHash = if (profile.contentPolicy == ProfileContentPolicy.FGO_DUBBING) {
             if (target.length() != record.size) throw InstallEngineException(InstallError.TARGET_CHANGED)
             sha256(target)
         } else null
+        replaceVerified(profile, target, targetExisted, input, record, progress) {
+            originalHash?.let { expected ->
+                if (sha256(target) != expected) throw InstallEngineException(InstallError.TARGET_CHANGED)
+                saveVoiceBackup(target, record, expected, backups ?: invalidBackup())
+                if (sha256(target) != expected) throw InstallEngineException(InstallError.TARGET_CHANGED)
+            }
+        }
+    }
+
+    private fun replaceVerified(
+        profile: PrivilegedProfile,
+        target: File,
+        targetExisted: Boolean,
+        input: FileInputStream,
+        record: PrivilegedInstalledFile,
+        progress: InstallProgress,
+        beforeReplace: () -> Unit,
+    ) {
+        val targetDirectory = target.parentFile ?: unsafe()
+        ensureSpace(targetDirectory, record.size, reclaimableBytes = 0)
         verifySource(input, record)
         input.channel.position(0)
 
@@ -191,10 +210,7 @@ internal class TransactionalFileEngine(
             } else if (Files.exists(target.toPath(), LinkOption.NOFOLLOW_LINKS)) {
                 unsafe()
             }
-            val previousBank = originalHash?.let { expected ->
-                if (sha256(target) != expected) throw InstallEngineException(InstallError.TARGET_CHANGED)
-                saveVoiceBackup(target, record, expected)
-            }
+            beforeReplace()
             val replacementMode = moveReplacingCompatible(
                 source = temporary.toPath(),
                 destination = target.toPath(),
@@ -217,7 +233,6 @@ internal class TransactionalFileEngine(
                 },
             )
             verifyTarget(target, record)
-            previousBank?.let(::deleteManagedTemporary)
             if (replacementMode == FileReplacementMode.REPLACEMENT_COPY) {
                 deleteManagedTemporary(temporary)
             }
@@ -247,12 +262,16 @@ internal class TransactionalFileEngine(
         profile: PrivilegedProfile,
         records: List<PrivilegedInstalledFile>,
         progress: InstallProgress,
+        backups: VoiceBackups? = null,
     ) = guarded {
         validateRecords(profile, records, allowAlternatives = true)
         val root = requireRoot(profile)
         cleanupManagedArtifacts(profile, root)
 
         val recordsByName = records.groupBy { it.name }
+        val originals = if (profile.contentPolicy == ProfileContentPolicy.FGO_DUBBING) {
+            backups ?: invalidBackup()
+        } else null
 
         // Check the entire restore set before changing the first file. In particular,
         // a missing backup for the last bank must leave all three voices installed.
@@ -262,9 +281,7 @@ internal class TransactionalFileEngine(
             if (target.exists()) {
                 requireExistingRegularFile(target)
                 val match = alternatives.firstOrNull { targetMatches(target, it) } ?: return@forEach
-                if (profile.contentPolicy == ProfileContentPolicy.FGO_DUBBING) {
-                    requireVoiceBackup(target, match)
-                }
+                if (originals != null && originals.originalHash(match) == null) invalidBackup()
                 removable[name] = match
             }
         }
@@ -275,8 +292,8 @@ internal class TransactionalFileEngine(
             if (matched != null && target.exists()) {
                 requireExistingRegularFile(target)
                 if (targetMatches(target, matched)) {
-                    if (profile.contentPolicy == ProfileContentPolicy.FGO_DUBBING) {
-                        restoreVoiceBackup(profile, target, matched)
+                    if (originals != null) {
+                        restoreVoiceBackup(profile, target, matched, originals)
                     } else if (!target.delete()) io()
                 }
             }
@@ -285,80 +302,46 @@ internal class TransactionalFileEngine(
         }
     }
 
-    // Bind a backup to the exact bank it replaces. A game update must never be
-    // overwritten by the backup associated with an earlier dubbing.
-    private fun voiceBackup(target: File, installedHash: String): File? {
-        val prefix = ".fate-cafe-voice-${target.name}-$installedHash-"
-        val root = target.parentFile ?: unsafe()
-        val candidates = (root.list() ?: io()).filter { name ->
-            name.startsWith(prefix) && name.endsWith(".bak") &&
-                SHA_256.matches(name.removePrefix(prefix).removeSuffix(".bak"))
-        }
-        if (candidates.size > 1) throw InstallEngineException(InstallError.VOICE_BACKUP_INVALID)
-        val name = candidates.singleOrNull() ?: return null
-        return safeChild(root, name).also {
-            val digest = name.removePrefix(prefix).removeSuffix(".bak")
-            requireExistingRegularFile(it)
-            if (!matchesSnapshot(it, FileSnapshot(target.length(), digest))) {
-                throw InstallEngineException(InstallError.VOICE_BACKUP_INVALID)
+    @Synchronized
+    fun verifyVoiceBackups(
+        profile: PrivilegedProfile,
+        records: List<PrivilegedInstalledFile>,
+        store: VoiceBackups,
+    ) = guarded {
+        if (profile.contentPolicy != ProfileContentPolicy.FGO_DUBBING) receiptInvalid()
+        validateRecords(profile, records, allowAlternatives = true)
+        val root = requireRoot(profile)
+        records.forEach { record ->
+            val target = safeChild(root, record.name)
+            if (target.exists()) {
+                requireExistingRegularFile(target)
+                if (targetMatches(target, record) && store.originalHash(record) == null) invalidBackup()
             }
         }
     }
 
-    private fun requireVoiceBackup(target: File, installed: PrivilegedInstalledFile): File =
-        voiceBackup(target, installed.sha256) ?: throw InstallEngineException(InstallError.VOICE_BACKUP_INVALID)
-
-    private fun saveVoiceBackup(target: File, record: PrivilegedInstalledFile, current: String): File? {
-        if (target.length() != record.size) throw InstallEngineException(InstallError.TARGET_CHANGED)
-        val root = target.parentFile ?: unsafe()
-        val previous = voiceBackup(target, current)
-        if (current == record.sha256 && previous != null) return null
-        val source = previous ?: target
-        val originalHash = if (previous == null) current else sha256(source)
-        val backup = safeChild(root, ".fate-cafe-voice-${target.name}-${record.sha256}-$originalHash.bak")
-        val existing = voiceBackup(target, record.sha256)
-        if (existing == backup) return previous
-        ensureSpace(root, record.size * 2, reclaimableBytes = 0)
-        val temp = safeChild(root, ".fate-cafe-voice-${target.name}.partial")
-        deleteManagedTemporary(temp)
-        try {
-            Files.copy(source.toPath(), temp.toPath())
-            verifySnapshot(temp, FileSnapshot(record.size, originalHash))
-            FileChannel.open(temp.toPath(), StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS).use {
-                syncFileCompatible(it, fileOperations.sync)
-            }
-            if (sha256(target) != current) throw InstallEngineException(InstallError.TARGET_CHANGED)
-            existing?.let(::deleteManagedTemporary)
-            Files.move(temp.toPath(), backup.toPath())
-        } finally {
-            deleteManagedTemporary(temp)
-        }
-        return previous
+    private fun saveVoiceBackup(
+        target: File, record: PrivilegedInstalledFile, current: String, store: VoiceBackups,
+    ) {
+        val previous = record.copy(sha256 = current)
+        val original = store.originalHash(previous)
+        if (current == record.sha256 && original != null) return
+        // On a dubbing update, carry the first original forward, not the previous dub.
+        val input = if (original != null) store.open(previous, original) else FileInputStream(target)
+        input.use { store.save(record, original ?: current, it) }
+        if (store.originalHash(record) != (original ?: current)) invalidBackup()
     }
 
     private fun restoreVoiceBackup(
-        profile: PrivilegedProfile,
-        target: File,
-        installed: PrivilegedInstalledFile,
+        profile: PrivilegedProfile, target: File, installed: PrivilegedInstalledFile, store: VoiceBackups,
     ) {
-        val backup = requireVoiceBackup(target, installed)
-        val original = installed.copy(sha256 = backup.name.substringAfterLast('-').removeSuffix(".bak"))
-        val permissions = readPosixPermissions(target)
-        permissions?.let { applyPosixPermissions(backup, it) }
-        if (!targetMatches(target, installed)) throw InstallEngineException(InstallError.TARGET_CHANGED)
-        val mode = moveReplacingCompatible(
-            source = backup.toPath(),
-            destination = target.toPath(),
-            atomicMove = fileOperations.atomicMove,
-            replacementMove = fileOperations.replacementMove,
-            replacementCopy = { source, destination ->
-                copyReplacingWithRollback(
-                    profile, target.parentFile ?: unsafe(), source, destination, original, true, permissions,
-                )
-            },
-        )
-        verifyTarget(target, original)
-        if (mode == FileReplacementMode.REPLACEMENT_COPY) deleteManagedTemporary(backup)
+        val hash = store.originalHash(installed) ?: invalidBackup()
+        store.open(installed, hash).use { input ->
+            replaceVerified(profile, target, true, input, installed.copy(sha256 = hash),
+                InstallProgress { _, _, _, _ -> }) {
+                if (!targetMatches(target, installed)) throw InstallEngineException(InstallError.TARGET_CHANGED)
+            }
+        }
     }
 
     private fun verifySource(input: FileInputStream, record: PrivilegedInstalledFile) {

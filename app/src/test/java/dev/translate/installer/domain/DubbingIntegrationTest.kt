@@ -36,15 +36,16 @@ class DubbingIntegrationTest {
 
     @Test fun voiceChangedWhileCopyingIsNeverOverwritten() {
         val root = temp.newFolder()
+        val store = PrivateVoiceBackups(temp.newFolder(), GameProfile.DUB_NA)
         val engine = TransactionalFileEngine({ root })
         val name = banks.first()
         val target = File(root, name).apply { writeText("base") }
         val input = temp.newFile().apply { writeBytes(voiceBytes) }
         val error = assertThrows(InstallEngineException::class.java) {
             input.inputStream().use { stream ->
-                engine.installFile(PrivilegedProfiles.DUB_NA, name, stream, 4, voiceHash) { _, _, _, _ ->
+                engine.installFile(PrivilegedProfiles.DUB_NA, name, stream, 4, voiceHash, InstallProgress { _, _, _, _ ->
                     target.writeText("game")
-                }
+                }, store)
             }
         }
         assertEquals(InstallError.TARGET_CHANGED, error.error)
@@ -56,23 +57,26 @@ class DubbingIntegrationTest {
         val root = temp.newFolder()
         val engine = TransactionalFileEngine({ root })
         val profile = PrivilegedProfiles.BETTER_DUB_JP
+        val privateRoot = temp.newFolder()
+        val store = PrivateVoiceBackups(privateRoot, GameProfile.BETTER_DUB_JP)
         val input = temp.newFile().apply { writeBytes(voiceBytes) }
         val records = banks.map { name ->
             File(root, name).writeText("base")
-            input.inputStream().use { engine.installFile(profile, name, it, 4, voiceHash, progress) }
+            input.inputStream().use { engine.installFile(profile, name, it, 4, voiceHash, progress, store) }
             PrivilegedInstalledFile(name, 4, voiceHash)
         }
-        val last = root.listFiles()!!.single { it.name.endsWith(".bak") && banks.last() in it.name }
+        assertEquals(banks, root.list()!!.toSet())
+        val last = privateRoot.walk().single { it.name.endsWith(".bak") && banks.last() in it.name }
         assertTrue(last.delete())
-        val missing = assertThrows(InstallEngineException::class.java) { engine.uninstall(profile, records, progress) }
+        val missing = assertThrows(InstallEngineException::class.java) { engine.uninstall(profile, records, progress, store) }
         assertEquals(InstallError.VOICE_BACKUP_INVALID, missing.error)
         engine.verifyInstalled(profile, records)
         last.writeText("oops")
-        val corrupt = assertThrows(InstallEngineException::class.java) { engine.uninstall(profile, records, progress) }
+        val corrupt = assertThrows(InstallEngineException::class.java) { engine.uninstall(profile, records, progress, store) }
         assertEquals(InstallError.VOICE_BACKUP_INVALID, corrupt.error)
         engine.verifyInstalled(profile, records)
         last.writeText("base")
-        engine.uninstall(profile, records, progress)
+        engine.uninstall(profile, records, progress, store)
         assertTrue(banks.all { File(root, it).readText() == "base" })
     }
 
@@ -158,6 +162,7 @@ class DubbingIntegrationTest {
 
     @Test fun updatesKeepPreviousVoicesAndPreserveGameChanges() {
         val root = temp.newFolder()
+        val store = PrivateVoiceBackups(temp.newFolder(), GameProfile.DUB_NA)
         val engine = TransactionalFileEngine({ root })
         val profile = PrivilegedProfiles.DUB_NA
         val names = banks.toList()
@@ -171,14 +176,15 @@ class DubbingIntegrationTest {
                 .joinToString("") { "%02x".format(it) }
             engine.probe(profile, 12, names)
             return names.map { name ->
-                voice.inputStream().use { engine.installFile(profile, name, it, 4, digest, progress) }
+                voice.inputStream().use { engine.installFile(profile, name, it, 4, digest, progress, store) }
                 PrivilegedInstalledFile(name, 4, digest)
             }.also { engine.verifyInstalled(profile, it) }
         }
         install("dub1")
         val records = install("dub2")
         files[0].writeText("game")
-        engine.uninstall(profile, records, progress)
+        assertEquals(banks, root.list()!!.toSet())
+        engine.uninstall(profile, records, progress, store)
         assertEquals(listOf("game", "base", "base"), files.map { it.readText() })
     }
 
@@ -189,8 +195,10 @@ class DubbingIntegrationTest {
         val state = File(requireNotNull(location))
         val catalog = File(state, "vps/dublagens-kei/catalog.json")
         assertTrue("Dubbing catalog missing from FGO_KEIBR_STATE", catalog.isFile)
-        val receipts = InstallationReceiptStore(temp.newFolder(), testOnly = true)
+        val privateRoot = temp.newFolder()
+        val receipts = InstallationReceiptStore(temp.newFolder(), testOnly = true, backupRoot = privateRoot)
         voices.forEachIndexed { index, profile ->
+            val store = PrivateVoiceBackups(privateRoot, profile)
             val region = profile.regionCode.lowercase()
             val zip = File(state, "sign/dublagens-kei/$region").listFiles()!!.single { it.extension == "zip" }
             val client = RemoteReleaseClient(connectionFactory = { url ->
@@ -242,16 +250,21 @@ class DubbingIntegrationTest {
             engine.probe(dest, manifest.uncompressedSize, banks.toList())
             val records = manifest.files.map { f ->
                 File(bundle.extractedDirectory, f.archiveEntry).inputStream().use {
-                    engine.installFile(dest, f.name, it, f.size, f.sha256, progress)
+                    engine.installFile(dest, f.name, it, f.size, f.sha256, progress, store)
                 }
                 PrivilegedInstalledFile(f.name, f.size, f.sha256)
             }
             engine.verifyInstalled(dest, records)
+            assertEquals(banks + "story.bin", target.list()!!.toSet())
+            assertEquals(3, privateRoot.walk().count { it.extension == "bak" })
             val receipt = InstallationReceipt.fromManifest(profile, manifest, ReceiptStatus.INSTALLED)
             receipts.save(receipt)
             assertEquals(receipt, receipts.load(profile))
             assertNull(receipts.load(games[index]))
-            engine.uninstall(dest, records, progress)
+            val reopened = PrivateVoiceBackups(privateRoot, profile)
+            engine.uninstall(dest, records, progress, reopened)
+            receipts.delete(profile)
+            assertFalse(privateRoot.walk().any { it.extension == "bak" })
             banks.forEach { assertArrayEquals(File(previous, it).readBytes(), File(target, it).readBytes()) }
             assertEquals("textos", unrelated.readText())
             assertEquals(banks + "story.bin", target.list()!!.toSet())

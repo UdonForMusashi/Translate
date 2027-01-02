@@ -4,6 +4,8 @@ import android.content.Context
 import android.util.AtomicFile
 import dev.translate.installer.domain.GameProfile
 import dev.translate.installer.io.moveReplacingCompatible
+import dev.translate.installer.privileged.PrivateVoiceBackups
+import dev.translate.installer.privileged.PrivilegedInstalledFile
 import dev.translate.installer.security.LocalBundleManifest
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -78,13 +80,16 @@ class ReceiptStoreException(cause: Throwable? = null) : IOException("RECEIPT_INV
 class InstallationReceiptStore private constructor(
     private val root: File,
     private val atomicFiles: ReceiptAtomicFiles,
+    private val backupRoot: File?,
 ) {
     constructor(context: Context) : this(
         File(context.filesDir, RECEIPT_DIRECTORY),
         AndroidReceiptAtomicFiles,
+        context.noBackupFilesDir,
     )
 
-    internal constructor(root: File, testOnly: Boolean) : this(root, PortableReceiptAtomicFiles) {
+    internal constructor(root: File, testOnly: Boolean, backupRoot: File? = null) :
+        this(root, PortableReceiptAtomicFiles, backupRoot) {
         check(testOnly)
     }
 
@@ -153,6 +158,11 @@ class InstallationReceiptStore private constructor(
                 fileOutput.fd.sync()
             }
             if (load(receipt.profile) != receipt) invalid()
+            if (receipt.profile.isDubbing && backupRoot != null && receipt.status == ReceiptStatus.INSTALLED) {
+                PrivateVoiceBackups(backupRoot, receipt.profile).retain(
+                    receipt.files.map { PrivilegedInstalledFile(it.name, it.size, it.sha256) },
+                )
+            }
         } catch (exception: Exception) {
             partial.delete()
             throw ReceiptStoreException(exception)
@@ -169,6 +179,9 @@ class InstallationReceiptStore private constructor(
                 (!destination.isFile || Files.isSymbolicLink(destination.toPath()))
             ) invalid()
             atomicFiles.delete(destination)
+            if (profile.isDubbing && backupRoot != null) {
+                PrivateVoiceBackups(backupRoot, profile).retain(emptyList())
+            }
             if (partial.exists() &&
                 (!partial.isFile || Files.isSymbolicLink(partial.toPath()) || !partial.delete())
             ) {

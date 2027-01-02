@@ -6,6 +6,8 @@ import dev.translate.installer.domain.GameProfile
 import dev.translate.installer.privileged.InstallEngineException
 import dev.translate.installer.privileged.InstallError
 import dev.translate.installer.privileged.InstallProgress
+import dev.translate.installer.privileged.PrivateVoiceBackups
+import dev.translate.installer.privileged.PrivilegedInstalledFile
 import dev.translate.installer.privileged.PrivilegedProfile
 import dev.translate.installer.privileged.PrivilegedProfiles
 import dev.translate.installer.privileged.TransactionalFileEngine
@@ -38,6 +40,26 @@ internal class DirectFileInstaller(context: Context) : FileInstaller {
     private val applicationContext = context.applicationContext
     private val engine = TransactionalFileEngine(rootResolver = ::resolveGameDirectory)
 
+    private fun backups(profile: GameProfile) =
+        if (profile.isDubbing) PrivateVoiceBackups(applicationContext.noBackupFilesDir, profile) else null
+
+    override suspend fun verifyVoiceBackups(profile: GameProfile, files: List<InstalledFileRecord>) =
+        withContext(Dispatchers.IO) {
+            try {
+                engine.verifyVoiceBackups(
+                    profile.toPrivilegedProfile(),
+                    files.map { PrivilegedInstalledFile(it.name, it.size, it.sha256) },
+                    backups(profile) ?: throw InstallerException("INVALID_PROFILE"),
+                )
+            } catch (exception: InstallEngineException) {
+                throw InstallerException(reasonFor(exception.error), exception)
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: Exception) {
+                throw mapException(exception)
+            }
+        }
+
     override suspend fun probe(
         profile: GameProfile,
         requiredBytes: Long,
@@ -65,8 +87,9 @@ internal class DirectFileInstaller(context: Context) : FileInstaller {
         try {
             validateBundleProfile(profile, bundle)
             val privilegedProfile = profile.toPrivilegedProfile()
+            val backups = backups(profile)
             val records = bundle.manifest.files.map {
-                dev.translate.installer.privileged.PrivilegedInstalledFile(
+                PrivilegedInstalledFile(
                     it.name,
                     it.size,
                     it.sha256,
@@ -92,6 +115,7 @@ internal class DirectFileInstaller(context: Context) : FileInstaller {
                         declared.size,
                         declared.sha256,
                         progress.toPrivilegedProgress(),
+                        backups,
                     )
                 }
             }
@@ -118,13 +142,14 @@ internal class DirectFileInstaller(context: Context) : FileInstaller {
             engine.uninstall(
                 profile.toPrivilegedProfile(),
                 files.map {
-                    dev.translate.installer.privileged.PrivilegedInstalledFile(
+                    PrivilegedInstalledFile(
                         it.name,
                         it.size,
                         it.sha256,
                     )
                 },
                 progress.toPrivilegedProgress(),
+                backups(profile),
             )
         } catch (exception: CancellationException) {
             throw exception

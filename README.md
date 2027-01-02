@@ -57,7 +57,11 @@ cobertura atual do projeto é:
 
 Em **Instalar**, abra **Dublagem**, selecione **PT-BR · KeiBr** e toque em **Baixar dublagem**. Baixe os dados de voz no jogo antes da instalação e feche o jogo. A aba **Tradução** continua sendo a opção inicial. Cada combinação de servidor (NA ou JP) e aplicativo (oficial ou BetterFGO) mantém sua própria escolha e seu próprio recibo.
 
-O [catálogo da dublagem](https://translate.sakurasaber.com/v1/dublagens-kei/catalog.json) e a assinatura dos pacotes de áudio são independentes das traduções. O instalador aceita os três bancos de Artoria Saber. Ele guarda cópias dos arquivos anteriores na pasta de áudio e, ao remover a dublagem, preserva arquivos que o jogo tenha atualizado. Se já havia uma dublagem manual, a cópia reflete esse estado anterior.
+O [catálogo da dublagem](https://translate.sakurasaber.com/v1/dublagens-kei/catalog.json) e a assinatura dos pacotes de áudio são independentes das traduções. O instalador aceita os três bancos de Artoria Saber.
+
+O Fate Café guarda os áudios anteriores em seu armazenamento interno privado, separados por servidor e aplicativo. A limpeza de downloads preserva essas cópias. Se já havia uma dublagem manual, a cópia guarda o áudio que estava no aparelho.
+
+**Use Remover dublagem antes de limpar os dados ou desinstalar o Fate Café.** Essas ações apagam as cópias privadas. A remoção da dublagem restaura os áudios anteriores e preserva os arquivos que o jogo tiver atualizado.
 
 ## Tradução de Fate/Grand Order
 
