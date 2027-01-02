@@ -158,7 +158,7 @@ internal class DirectFileInstaller(context: Context) : FileInstaller {
     private fun validateBundleProfile(profile: GameProfile, bundle: VerifiedBundle) {
         val manifest = bundle.manifest
         val bundleProfile = profile.bundleProfile
-        if (manifest.profile != bundleProfile.name ||
+        if (manifest.profile != bundleProfile.regionCode ||
             manifest.profileId != bundleProfile.profileId ||
             manifest.packageName != bundleProfile.packageName ||
             manifest.destinationDirectory != bundleProfile.destinationRelativeDirectory
@@ -181,6 +181,10 @@ internal class DirectFileInstaller(context: Context) : FileInstaller {
         GameProfile.BA -> PrivilegedProfiles.BA
         GameProfile.BETTER_JP -> PrivilegedProfiles.BETTER_JP
         GameProfile.BETTER_NA -> PrivilegedProfiles.BETTER_NA
+        GameProfile.DUB_JP -> PrivilegedProfiles.DUB_JP
+        GameProfile.DUB_NA -> PrivilegedProfiles.DUB_NA
+        GameProfile.BETTER_DUB_JP -> PrivilegedProfiles.BETTER_DUB_JP
+        GameProfile.BETTER_DUB_NA -> PrivilegedProfiles.BETTER_DUB_NA
     }
 
     private fun mapException(exception: Throwable): InstallerException = when (exception) {
@@ -202,5 +206,6 @@ internal class DirectFileInstaller(context: Context) : FileInstaller {
         InstallError.TARGET_FILE_MISSING -> "TARGET_FILE_MISSING"
         InstallError.TARGET_CHANGED -> "TARGET_CHANGED"
         InstallError.RECEIPT_INVALID -> "RECEIPT_INVALID"
+        InstallError.VOICE_BACKUP_INVALID -> "VOICE_BACKUP_INVALID"
     }
 }

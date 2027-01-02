@@ -12,7 +12,12 @@ data class LocalBundleManifest(
     val fileCount: Long,
     val uncompressedSize: Long,
     val files: List<ManifestFile>,
+    val collection: String? = null,
+    val author: String? = null,
+    val servants: List<VoiceServant>? = null,
 )
+
+data class VoiceServant(val id: Long, val name: String, val files: Set<String>)
 
 data class ManifestFile(
     val name: String,

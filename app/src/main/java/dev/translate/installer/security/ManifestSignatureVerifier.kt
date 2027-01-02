@@ -1,5 +1,7 @@
 package dev.translate.installer.security
 
+import dev.translate.installer.domain.KeiBr
+
 import java.security.KeyFactory
 import java.security.PublicKey
 import java.security.Signature
@@ -24,6 +26,8 @@ class X509EcPublicKeyProvider(
 object ReleaseKeyProvider : PublicKeyProvider {
     private val delegate = X509EcPublicKeyProvider(
         mapOf(
+            KeiBr.KEY_ID to
+                "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEhpVIYwGhBvLUUGWoB9buUWW9lwO3G0q7azIXPsgC2rooaznpuaMsoMoC45fSZGD3qiO7q4DYvpemxqNyRadOoA==",
             ManifestPolicy.RELEASE_KEY_ID to
                 "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEwPv2BnsLwFDgP5XuYbhoQa/JNU4PGzLVlxMe0nt0ZRipoqwePD9JCoycWl87+wymvcg9LFeSnnJIfXII9UHttw==",
         ),

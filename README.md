@@ -53,6 +53,12 @@ cobertura atual do projeto é:
 - **Volume 4 — Rabbit of Caerbannog:** capítulo 1 completo, com 20 episódios
   traduzidos diretamente do coreano.
 
+## Dublagem de Fate/Grand Order
+
+Em **Instalar**, abra **Dublagem**, selecione **PT-BR · KeiBr** e toque em **Baixar dublagem**. Baixe os dados de voz no jogo antes da instalação e feche o jogo. A aba **Tradução** continua sendo a opção inicial. Cada combinação de servidor (NA ou JP) e aplicativo (oficial ou BetterFGO) mantém sua própria escolha e seu próprio recibo.
+
+O [catálogo da dublagem](https://translate.sakurasaber.com/v1/dublagens-kei/catalog.json) e a assinatura dos pacotes de áudio são independentes das traduções. O instalador aceita os três bancos de Artoria Saber. Ele guarda cópias dos arquivos anteriores na pasta de áudio e, ao remover a dublagem, preserva arquivos que o jogo tenha atualizado. Se já havia uma dublagem manual, a cópia reflete esse estado anterior.
+
 ## Tradução de Fate/Grand Order
 
 Todo o conteúdo em português incluído nos pacotes de Fate/Grand Order foi

@@ -70,6 +70,7 @@ data class ImportUiState(
     val rememberedFgo: GameProfile? = null,
     val rememberedBlueArchive: GameProfile? = null,
     val backgroundDownload: DownloadSnapshot = DownloadSnapshot(),
+    val keiBrSelected: Boolean = false,
 ) {
     val installationAccessApproved: Boolean
         get() =
@@ -86,6 +87,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     private val releaseClient = RemoteReleaseClient()
     private var activeGame: GameProfile? = null
     private var catalogJob: Job? = null
+    private var dubbingCatalogJob: Job? = null
     private val accessMode = LegacyDirectAccessPolicy.modeFor(Build.VERSION.SDK_INT)
     private val _state =
         MutableStateFlow(
@@ -232,9 +234,17 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setBetterFgoEnabled(enabled: Boolean) {
-        val current = _state.value.selectedProfile ?: return
+        val current = _state.value.selectedProfile?.translationProfile ?: return
         if (current.bundleProfile !in setOf(GameProfile.JP, GameProfile.NA)) return
         selectInstallationProfile(current.withBetterFgo(enabled))
+    }
+
+    fun chooseKeiBr() {
+        val snapshot = _state.value
+        val profile = snapshot.selectedProfile ?: return
+        if (!profile.isDubbing || snapshot.isWorking || !snapshot.installationAccessApproved) return
+        preferences.chooseKeiBr(profile)
+        _state.update { it.copy(keiBrSelected = true) }
     }
 
     private fun selectInstallationProfile(profile: GameProfile) {
@@ -253,9 +263,11 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 receiptInvalid = true
                 null
             }
+        val chosen = profile.isDubbing && (receipt != null || preferences.dubbingSelected(profile))
         _state.update {
             it.copy(
                 selectedProfile = profile,
+                keiBrSelected = chosen,
                 importedBundle = null,
                 failureCode = null,
                 events = emptyList(),
@@ -267,13 +279,41 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 isInstalled = receipt?.status == ReceiptStatus.INSTALLED,
                 installationReceipt = receipt,
                 rememberedFgo =
-                    if (profile.bundleProfile != GameProfile.BA) profile else it.rememberedFgo,
+                    if (profile != GameProfile.BA) profile.translationProfile else it.rememberedFgo,
                 rememberedBlueArchive =
                     if (profile.bundleProfile == GameProfile.BA) profile
                     else it.rememberedBlueArchive,
             )
         }
         preferences.remember(profile)
+        if (profile.isDubbing) refreshDubbing(profile, receipt)
+    }
+
+    /** Voice lookup is lazy. Text downloads never wait for this job. */
+    private fun refreshDubbing(profile: GameProfile, receipt: InstallationReceipt?) {
+        dubbingCatalogJob?.cancel()
+        val summary = ProfileSummary(
+            installedVersion = receipt?.bundleVersion,
+            receiptStatus = receipt?.status,
+            installedAssetIdentity = preferences.installedAsset(profile, receipt?.bundleVersion),
+            checking = true,
+        )
+        _state.update { it.copy(catalog = it.catalog + (profile to summary)) }
+        dubbingCatalogJob = viewModelScope.launch {
+            var failure: BundleFailureCode? = null
+            val asset = try {
+                releaseClient.latest(profile)
+            } catch (error: BundleValidationException) {
+                failure = error.code
+                null
+            }
+            _state.update { previous ->
+                val current = previous.catalog[profile] ?: summary
+                previous.copy(catalog = previous.catalog + (profile to current.copy(
+                    latest = asset, checking = false, lookupFailure = failure,
+                )))
+            }
+        }
     }
 
     fun openGame(profile: GameProfile) {
@@ -307,7 +347,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
             viewModelScope.launch {
                 val receipts =
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        GameProfile.entries.associateWith { profile ->
+                        GameProfile.entries.filterNot { it.isDubbing }.associateWith { profile ->
                             try {
                                 val receipt = receiptStore.load(profile)
                                 ProfileSummary(
@@ -322,7 +362,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                             }
                         }
                     }
-                _state.update { it.copy(catalog = receipts) }
+                _state.update { it.copy(catalog = it.catalog.filterKeys { p -> p.isDubbing } + receipts) }
                 val profiles = listOf(GameProfile.JP, GameProfile.NA, GameProfile.BA)
                 val cached = if (force) emptyMap() else profiles.associateWith { releaseCache.read(it) }
                 val remoteCatalog =
@@ -391,6 +431,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         val selectedProfile = _state.value.selectedProfile ?: return
         if (
             !selectedProfile.isUserSelectable ||
+                (selectedProfile.isDubbing && !_state.value.keiBrSelected) ||
                 !_state.value.installationAccessApproved ||
                 importJob?.isActive == true
         )
@@ -591,6 +632,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                                     (profile to
                                         (previous.catalog[profile] ?: ProfileSummary()).copy(
                                             installedVersion = installedReceipt.bundleVersion,
+                                            latest = readyBundle.releaseAsset,
                                             receiptStatus = ReceiptStatus.INSTALLED,
                                             installedAssetIdentity = readyBundle.releaseAsset.identity,
                                         ))
@@ -805,6 +847,10 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                             installerFailureCode = null,
                             isInstalled = false,
                             installationReceipt = null,
+                            keiBrSelected = false,
+                            importedBundle = null,
+                            gameClosedConfirmed = false,
+                            installerCapabilities = null,
                         )
                     }
                     _state.update { previous ->

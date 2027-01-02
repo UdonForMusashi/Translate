@@ -2,6 +2,7 @@ package dev.translate.installer.data
 
 import android.content.Context
 import dev.translate.installer.domain.GameProfile
+import dev.translate.installer.domain.KeiBr
 
 /** Only the user's explicit destination choices are remembered, never permissions. */
 class GamePreferences(context: Context) {
@@ -14,7 +15,15 @@ class GamePreferences(context: Context) {
         }
 
     fun remember(profile: GameProfile) {
-        preferences.edit().putString(key(profile), profile.profileId).apply()
+        preferences.edit().putString(key(profile), profile.translationProfile.profileId).apply()
+    }
+
+    fun dubbingSelected(profile: GameProfile): Boolean =
+        profile.isDubbing && preferences.getString(dubbingKey(profile), null) == KeiBr.COLLECTION
+
+    fun chooseKeiBr(profile: GameProfile) {
+        require(profile.isDubbing)
+        preferences.edit().putString(dubbingKey(profile), KeiBr.COLLECTION).apply()
     }
 
     fun installedAsset(profile: GameProfile, receiptVersion: String?): String? {
@@ -42,6 +51,7 @@ class GamePreferences(context: Context) {
     fun forgetInstalled(profile: GameProfile) {
         preferences
             .edit()
+            .apply { if (profile.isDubbing) remove(dubbingKey(profile)) }
             .remove("${profile.profileId}.installed_version")
             .remove("${profile.profileId}.installed_asset")
             .remove("${profile.profileId}.installed_identity")
@@ -50,4 +60,9 @@ class GamePreferences(context: Context) {
 
     private fun key(profile: GameProfile) =
         if (profile.bundleProfile == GameProfile.BA) "blue_archive" else "fgo"
+}
+
+internal fun dubbingKey(profile: GameProfile): String {
+    require(profile.isDubbing)
+    return "${profile.profileId}.collection"
 }

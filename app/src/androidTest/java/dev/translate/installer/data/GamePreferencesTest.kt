@@ -23,6 +23,16 @@ class GamePreferencesTest {
             }
         try {
             val first = GamePreferences(context)
+            first.chooseKeiBr(GameProfile.BETTER_DUB_JP)
+            first.chooseKeiBr(GameProfile.DUB_NA)
+            val saved = GamePreferences(context)
+            assertTrue(saved.dubbingSelected(GameProfile.BETTER_DUB_JP))
+            assertTrue(saved.dubbingSelected(GameProfile.DUB_NA))
+            assertFalse(saved.dubbingSelected(GameProfile.BETTER_DUB_NA))
+            assertFalse(saved.dubbingSelected(GameProfile.DUB_JP))
+            saved.forgetInstalled(GameProfile.DUB_NA)
+            assertFalse(first.dubbingSelected(GameProfile.DUB_NA))
+            assertTrue(first.dubbingSelected(GameProfile.BETTER_DUB_JP))
             first.remember(GameProfile.BETTER_NA)
             first.remember(GameProfile.BA)
             val installedIdentity = "sha256:${"a".repeat(64)}"

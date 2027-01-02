@@ -45,6 +45,7 @@ internal fun InstallerScreen(
     onGameClosedChanged: (Boolean) -> Unit,
     onInstall: () -> Unit,
     onUninstall: () -> Unit,
+    onKeiBrSelected: () -> Unit = {},
 ) {
     var step by rememberSaveable {
         mutableIntStateOf(
@@ -53,7 +54,8 @@ internal fun InstallerScreen(
         )
     }
     var confirmRemoval by rememberSaveable { mutableStateOf(false) }
-    val selected = state.selectedProfile?.takeIf { it.bundleProfile in game.profiles }
+    val selected = state.selectedProfile?.takeIf { it.translationProfile.bundleProfile in game.profiles }
+    val dubbing = selected?.isDubbing == true
     val approved = state.installationAccessApproved
     val gateBusy =
         state.shizukuGate.status in
@@ -71,13 +73,13 @@ internal fun InstallerScreen(
             if (!approved) 0
             else if (
                 state.selectedProfile != null &&
-                    state.selectedProfile in
+                state.selectedProfile.translationProfile in
                         listOfNotNull(state.rememberedFgo, state.rememberedBlueArchive)
             )
                 2
             else maxOf(1, step)
     }
-    LaunchedEffect(step) { scroll.scrollTo(0) }
+    LaunchedEffect(step, dubbing) { scroll.scrollTo(0) }
     LaunchedEffect(selected, state.isWorking) {
         if (step == 2 && selected == null && !state.isWorking) step = if (approved) 1 else 0
     }
@@ -94,7 +96,8 @@ internal fun InstallerScreen(
     }
     val goBack: () -> Unit = {
         if (!state.isWorking) {
-            if (step > 0) step-- else onBackToCatalog()
+            if (step == 2 && dubbing) onProfileSelected(selected.translationProfile)
+            else if (step > 0) step-- else onBackToCatalog()
         }
     }
     BackHandler(onBack = goBack)
@@ -157,7 +160,7 @@ internal fun InstallerScreen(
                             }
                             state.importedBundle != null ->
                                 PrimaryAction(
-                                    "Instalar tradução",
+                                    if (dubbing) "Instalar dublagem" else "Instalar tradução",
                                     enabled =
                                         approved &&
                                             selected != null &&
@@ -178,8 +181,9 @@ internal fun InstallerScreen(
                                     )
                                         "Continuar download"
                                     else if (updateAvailable) "Baixar atualização"
-                                    else "Baixar tradução",
-                                    enabled = approved && selected != null,
+                                    else if (dubbing) "Baixar dublagem" else "Baixar tradução",
+                                    enabled = approved && selected != null &&
+                                        (!dubbing || state.keiBrSelected),
                                     onClick = onDownloadLatest,
                                 )
                         }
@@ -223,19 +227,26 @@ internal fun InstallerScreen(
                 }
                 if (step == 0) GameBanner(game)
                 StepProgress(step)
+                if (step == 2 && game == TranslationGame.FGO && selected != null) {
+                    ContentTabs(selected, !state.isWorking, onProfileSelected)
+                }
                 when (step) {
                     0 -> AccessStep(state)
                     1 -> VersionStep(state, game, onProfileSelected, onBetterFgoChanged)
-                    else ->
+                    2 -> if (dubbing) {
+                        DubbingStep(
+                            state, onKeiBrSelected, onGameClosedChanged,
+                            onDownloadLatest, onRemove = { confirmRemoval = true },
+                        )
+                    } else {
                         InstallStep(
-                            state,
-                            game,
-                            onGameClosedChanged,
+                            state, game, onGameClosedChanged,
                             onChangeVersion = { step = 1 },
                             onRemove = { confirmRemoval = true },
                             onDownloadLatest = onDownloadLatest,
                             updateAvailable = updateAvailable,
                         )
+                    }
                 }
             }
         }
@@ -243,10 +254,12 @@ internal fun InstallerScreen(
     if (confirmRemoval && !state.isWorking) {
         AlertDialog(
             onDismissRequest = { confirmRemoval = false },
-            title = { Text("Desinstalar tradução?") },
+            title = { Text(if (dubbing) "Remover dublagem?" else "Desinstalar tradução?") },
             text = {
                 Text(
-                    "Serão removidos apenas os arquivos que ainda correspondem à tradução instalada em ${selected?.displayName ?: game.title}. Arquivos alterados pelo jogo serão preservados. Ao abrir o jogo, ele precisará baixar novamente os arquivos removidos."
+                    if (dubbing)
+                        "Feche o jogo antes de continuar. O áudio anterior será restaurado onde houver cópia. Os textos e os arquivos alterados pelo jogo serão preservados."
+                    else "Serão removidos apenas os arquivos que ainda correspondem à tradução instalada em ${selected?.displayName ?: game.title}. Arquivos alterados pelo jogo serão preservados. Ao abrir o jogo, ele precisará baixar novamente os arquivos removidos."
                 )
             },
             confirmButton = {
@@ -257,7 +270,7 @@ internal fun InstallerScreen(
                     },
                     enabled = approved && selected != null,
                 ) {
-                    Text("Desinstalar")
+                    Text(if (dubbing) "Remover" else "Desinstalar")
                 }
             },
             dismissButton = { TextButton({ confirmRemoval = false }) { Text("Cancelar") } },
@@ -424,7 +437,7 @@ private fun VersionStep(
 }
 
 @Composable
-private fun ChoiceRow(
+internal fun ChoiceRow(
     title: String,
     description: String,
     selected: Boolean,
@@ -459,7 +472,7 @@ private fun ChoiceRow(
 }
 
 internal fun regionName(profile: GameProfile): String =
-    when (profile.bundleProfile) {
+    when (profile.translationProfile.bundleProfile) {
         GameProfile.JP -> "Japão"
         GameProfile.NA -> "América do Norte"
         else -> "Global"

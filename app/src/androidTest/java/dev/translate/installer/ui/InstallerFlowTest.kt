@@ -56,6 +56,7 @@ class InstallerFlowTest {
                     onBetterFgoChanged = {
                         ui = ui.copy(selectedProfile = ui.selectedProfile?.withBetterFgo(it))
                     },
+                    onKeiBrSelected = { ui = ui.copy(keiBrSelected = true) },
                     onClearProfileSelection = { ui = ui.copy(selectedProfile = null) },
                     onResetCompletedInstallation = {},
                     onDownloadLatest = { downloads++ },
@@ -169,6 +170,22 @@ class InstallerFlowTest {
     }
 
     @Test
+    fun dubbingIsOptionalAndKeepsTheSelectedClient() {
+        launch(approved().copy(rememberedFgo = GameProfile.BETTER_NA))
+        openFgo()
+        compose.onNodeWithText("Baixar tradução").assertIsEnabled()
+        compose.onNodeWithText("Dublagem").performClick()
+        compose.runOnIdle { assertEquals(GameProfile.BETTER_DUB_NA, ui.selectedProfile) }
+        compose.onNodeWithText("Baixar dublagem").assertIsNotEnabled()
+        compose.onNodeWithText("KeiBr").performClick()
+        compose.onNodeWithText("Baixar dublagem").assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(1, downloads) }
+        compose.onNodeWithText("Tradução").performClick()
+        compose.runOnIdle { assertEquals(GameProfile.BETTER_NA, ui.selectedProfile) }
+        compose.onNodeWithText("Baixar tradução").assertIsEnabled()
+    }
+
+    @Test
     fun authorizationUnlocksRegionAndBetterFgoDestination() {
         launch()
         openFgo()
@@ -194,6 +211,7 @@ class InstallerFlowTest {
         compose.onNodeWithText("Global", substring = false).performClick()
         compose.onNodeWithText("BetterFGO", substring = false).assertDoesNotExist()
         compose.onNodeWithText("Continuar").performClick()
+        compose.onNodeWithText("Dublagem").assertDoesNotExist()
         compose.onNodeWithText("Baixar tradução").assertIsEnabled()
         screenshot("05-blue-archive")
     }

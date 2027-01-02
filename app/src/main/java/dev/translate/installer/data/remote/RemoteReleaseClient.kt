@@ -5,6 +5,7 @@ import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
 import dev.translate.installer.BuildConfig
 import dev.translate.installer.domain.GameProfile
+import dev.translate.installer.domain.KeiBr
 import dev.translate.installer.security.BundleFailureCode
 import dev.translate.installer.security.BundleValidationException
 import dev.translate.installer.security.ImportLimits
@@ -55,12 +56,14 @@ class RemoteReleaseClient(
     },
 ) {
     suspend fun latest(profile: GameProfile): ReleaseAsset =
-        catalog()[profile.bundleProfile] ?: fail(BundleFailureCode.RELEASE_NOT_FOUND)
+        catalog(profile.isDubbing)[profile.bundleProfile] ?: fail(BundleFailureCode.RELEASE_NOT_FOUND)
 
-    suspend fun catalog(): Map<GameProfile, ReleaseAsset> =
-        fetchMetadata(URL("$R2_ORIGIN/v1/catalog.json"), maximum = MAX_CATALOG_BYTES) {
-            parser.parseCatalog(it, limits.maxArchiveBytes)
+    suspend fun catalog(dubbing: Boolean = false): Map<GameProfile, ReleaseAsset> {
+        val prefix = if (dubbing) KeiBr.PREFIX else "/v1"
+        return fetchMetadata(URL("$R2_ORIGIN$prefix/catalog.json"), maximum = MAX_CATALOG_BYTES) {
+            parser.parseCatalog(it, limits.maxArchiveBytes, dubbing)
         }
+    }
 
     private suspend fun <T> fetchMetadata(
         endpoint: URL,
@@ -374,25 +377,32 @@ class RemoteReleaseClient(
 }
 
 class ReleaseMetadataParser {
-    fun parseCatalog(bytes: ByteArray, maxArchiveBytes: Long): Map<GameProfile, ReleaseAsset> =
+    fun parseCatalog(
+        bytes: ByteArray,
+        maxArchiveBytes: Long,
+        dubbing: Boolean = false,
+    ): Map<GameProfile, ReleaseAsset> =
         parseJson(bytes, MAX_CATALOG_BYTES) { reader ->
             var schema: Long? = null
+            var collection: String? = null
+            var author: String? = null
             var packages: Map<GameProfile, ReleaseAsset>? = null
             reader.readObject { name ->
                 when (name) {
                     "schema" -> schema = reader.readUnsignedLong()
+                    "collection" -> collection = reader.readLimitedString(64)
+                    "author" -> author = reader.readLimitedString(100)
                     "packages" -> {
                         val entries = mutableMapOf<GameProfile, ReleaseAsset>()
                         reader.readObject { region ->
-                            when (region) {
-                                "na" ->
-                                    entries[GameProfile.NA] = reader.readCatalogAsset(GameProfile.NA, maxArchiveBytes)
-                                "jp" ->
-                                    entries[GameProfile.JP] = reader.readCatalogAsset(GameProfile.JP, maxArchiveBytes)
-                                "ba" ->
-                                    entries[GameProfile.BA] = reader.readCatalogAsset(GameProfile.BA, maxArchiveBytes)
-                                else -> reader.skipValue()
+                            val profile = when (region) {
+                                "na" -> if (dubbing) GameProfile.DUB_NA else GameProfile.NA
+                                "jp" -> if (dubbing) GameProfile.DUB_JP else GameProfile.JP
+                                "ba" -> if (dubbing) invalid() else GameProfile.BA
+                                else -> null
                             }
+                            if (profile == null) reader.skipValue()
+                            else entries[profile] = reader.readCatalogAsset(profile, maxArchiveBytes)
                         }
                         packages = entries
                     }
@@ -400,6 +410,8 @@ class ReleaseMetadataParser {
                 }
             }
             if (schema != 1L) invalid()
+            if (dubbing && (collection != KeiBr.COLLECTION || author != KeiBr.AUTHOR)) invalid()
+            if (!dubbing && collection == KeiBr.COLLECTION) invalid()
             packages ?: invalid()
         }
 
@@ -522,7 +534,9 @@ private val DAILY_VERSION = Regex("[0-9]{8}")
 internal val SHA256 = Regex("[0-9a-f]{64}")
 
 private fun catalogFilename(profile: GameProfile, date: String) =
-    "content-${profile.name.lowercase()}-$date.zip"
+    if (profile.isDubbing) "${KeiBr.COLLECTION}-${profile.regionCode.lowercase()}-$date.zip"
+    else "content-${profile.name.lowercase()}-$date.zip"
 
 private fun catalogDownloadPath(profile: GameProfile, sha256: String) =
-    "/v1/${profile.name.lowercase()}/$sha256.zip"
+    if (profile.isDubbing) "${KeiBr.PREFIX}/${profile.regionCode.lowercase()}/$sha256.zip"
+    else "/v1/${profile.name.lowercase()}/$sha256.zip"

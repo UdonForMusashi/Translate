@@ -65,6 +65,7 @@ fun FateCafeApp(
     onRefreshCatalog: () -> Unit = {},
     requestedProfile: GameProfile? = null,
     notificationOpenRequest: Int = 0,
+    onKeiBrSelected: () -> Unit = {},
 ) {
     var destination by rememberSaveable { mutableStateOf<TranslationGame?>(null) }
     var showHelp by rememberSaveable { mutableStateOf(false) }
@@ -108,6 +109,7 @@ fun FateCafeApp(
                 onGameClosedChanged,
                 onInstall,
                 onUninstall,
+                onKeiBrSelected,
             )
         }
     }
@@ -138,7 +140,7 @@ private fun GameCatalogScreen(
                     IconButton(
                         onRefresh,
                         Modifier.semantics { contentDescription = "Atualizar versões" },
-                        enabled = state.catalog.values.none { it.checking },
+                        enabled = state.catalog.none { (profile, item) -> !profile.isDubbing && item.checking },
                     ) {
                         Text("↻", color = CafeMuted, style = MaterialTheme.typography.headlineSmall)
                     }

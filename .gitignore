@@ -5,3 +5,21 @@
 local.properties
 .idea/
 *.iml
+
+# Local credentials and signing material
+.env
+.env.*
+key.properties
+keystore.properties
+signing.properties
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.key
+*.pem
+
+# Local Android packages
+*.apk
+*.aab
+*.idsig

@@ -56,6 +56,7 @@ class MainActivity : ComponentActivity() {
                         state = state,
                         onVerifyAccess = ::verifyInstallationAccess,
                         onProfileSelected = model::selectProfile,
+                        onKeiBrSelected = model::chooseKeiBr,
                         onBetterFgoChanged = model::setBetterFgoEnabled,
                         onClearProfileSelection = model::clearProfileSelection,
                         onResetCompletedInstallation = model::resetCompletedInstallationUi,

@@ -180,7 +180,7 @@ class ShizukuFileInstaller(context: Context) : FileInstaller {
     private fun validateBundleProfile(profile: GameProfile, bundle: VerifiedBundle) {
         val manifest = bundle.manifest
         val bundleProfile = profile.bundleProfile
-        if (manifest.profile != bundleProfile.name ||
+        if (manifest.profile != bundleProfile.regionCode ||
             manifest.profileId != bundleProfile.profileId ||
             manifest.packageName != bundleProfile.packageName ||
             manifest.destinationDirectory != bundleProfile.destinationRelativeDirectory
@@ -207,6 +207,10 @@ class ShizukuFileInstaller(context: Context) : FileInstaller {
         GameProfile.BA -> 3
         GameProfile.BETTER_JP -> 4
         GameProfile.BETTER_NA -> 5
+        GameProfile.DUB_JP -> 6
+        GameProfile.DUB_NA -> 7
+        GameProfile.BETTER_DUB_JP -> 8
+        GameProfile.BETTER_DUB_NA -> 9
     }
 
     private fun mapException(exception: Throwable): InstallerException {
@@ -235,7 +239,7 @@ class ShizukuFileInstaller(context: Context) : FileInstaller {
 
     private companion object {
         const val USER_SERVICE_TAG = "fate-cafe-v10"
-        const val USER_SERVICE_VERSION = 10
+        const val USER_SERVICE_VERSION = 11
         const val BIND_TIMEOUT_MS = 15_000L
         const val MAX_FILES = 4_094
         const val MAX_HASHES_PER_NAME = 2
@@ -256,6 +260,7 @@ class ShizukuFileInstaller(context: Context) : FileInstaller {
             11 to "TARGET_FILE_MISSING",
             12 to "TARGET_CHANGED",
             13 to "RECEIPT_INVALID",
+            14 to "VOICE_BACKUP_INVALID",
         )
     }
 }

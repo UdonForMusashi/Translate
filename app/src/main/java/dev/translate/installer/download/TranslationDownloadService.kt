@@ -239,8 +239,9 @@ class TranslationDownloadService : Service() {
                 DownloadStatus.COMPLETE -> "Download concluído"
                 DownloadStatus.PAUSED -> "Download interrompido · toque para retomar"
                 DownloadStatus.RETRYING -> "Conexão interrompida · tentando novamente"
-                DownloadStatus.CHECKING -> "Buscando a tradução"
-                else -> "Baixando tradução"
+                DownloadStatus.CHECKING ->
+                    if (snapshot.profile?.isDubbing == true) "Buscando a dublagem" else "Buscando a tradução"
+                else -> if (snapshot.profile?.isDubbing == true) "Baixando dublagem" else "Baixando tradução"
             }
         val detail = buildString {
             append(snapshot.profile?.displayName ?: "Fate Café")

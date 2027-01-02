@@ -52,6 +52,9 @@ class StrictJsonParsers {
         var fileCount: Long? = null
         var uncompressedSize: Long? = null
         var files: List<ManifestFile>? = null
+        var collection: String? = null
+        var author: String? = null
+        var servants: List<VoiceServant>? = null
 
         reader.readObject { name ->
             when (name) {
@@ -66,6 +69,9 @@ class StrictJsonParsers {
                 "fileCount" -> fileCount = reader.readUnsignedLong()
                 "uncompressedSize" -> uncompressedSize = reader.readUnsignedLong()
                 "files" -> files = reader.readFiles()
+                "collection" -> collection = reader.readLimitedString(64)
+                "author" -> author = reader.readLimitedString(100)
+                "servants" -> servants = reader.readServants()
                 else -> fail(BundleFailureCode.MANIFEST_INVALID)
             }
         }
@@ -82,6 +88,9 @@ class StrictJsonParsers {
             fileCount = fileCount.requiredManifest(),
             uncompressedSize = uncompressedSize.requiredManifest(),
             files = files.requiredManifest(),
+            collection = collection,
+            author = author,
+            servants = servants,
         )
     }
 
@@ -111,6 +120,37 @@ class StrictJsonParsers {
             fail(BundleFailureCode.JSON_INVALID, exception)
         }
     }
+}
+
+private fun JsonReader.readServants(): List<VoiceServant> {
+    beginArray()
+    val result = mutableListOf<VoiceServant>()
+    while (hasNext()) {
+        if (result.size >= 4096) fail(BundleFailureCode.TOO_MANY_ENTRIES)
+        var id: Long? = null
+        var label: String? = null
+        var banks: Set<String>? = null
+        readObject { field ->
+            when (field) {
+                "id" -> id = readUnsignedLong()
+                "name" -> label = readLimitedString(128)
+                "files" -> {
+                    val names = mutableSetOf<String>()
+                    beginArray()
+                    while (hasNext()) {
+                        if (!names.add(readLimitedString(32))) fail(BundleFailureCode.DUPLICATE_ENTRY)
+                        if (names.size > 4096) fail(BundleFailureCode.TOO_MANY_ENTRIES)
+                    }
+                    endArray()
+                    banks = names
+                }
+                else -> fail(BundleFailureCode.MANIFEST_INVALID)
+            }
+        }
+        result += VoiceServant(id.requiredManifest(), label.requiredManifest(), banks.requiredManifest())
+    }
+    endArray()
+    return result
 }
 
 private fun JsonReader.readFiles(): List<ManifestFile> {

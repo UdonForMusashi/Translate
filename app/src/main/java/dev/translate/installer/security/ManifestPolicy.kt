@@ -1,6 +1,7 @@
 package dev.translate.installer.security
 
 import dev.translate.installer.domain.GameProfile
+import dev.translate.installer.domain.KeiBr
 import dev.translate.installer.domain.ProfileContentPolicy
 import dev.translate.installer.domain.decodeTechnical
 import java.time.Instant
@@ -20,14 +21,15 @@ class ManifestPolicy(
         ) invalid()
         if (envelope.algorithm != SUPPORTED_ALGORITHM) invalid()
         if (manifest.keyId != envelope.keyId) invalid()
-        if (manifest.keyId != RELEASE_KEY_ID || !SAFE_VERSION.matches(manifest.version)) invalid()
+        val expectedKey = if (selectedProfile.isDubbing) KeiBr.KEY_ID else RELEASE_KEY_ID
+        if (manifest.keyId != expectedKey || !SAFE_VERSION.matches(manifest.version)) invalid()
         try {
             Instant.parse(manifest.createdAt)
         } catch (_: DateTimeParseException) {
             invalid()
         }
 
-        if (manifest.profile != bundleProfile.name ||
+        if (manifest.profile != bundleProfile.regionCode ||
             manifest.profileId != bundleProfile.profileId
         ) {
             fail(BundleFailureCode.PROFILE_MISMATCH)
@@ -37,6 +39,16 @@ class ManifestPolicy(
         }
         if (manifest.destinationDirectory != bundleProfile.destinationRelativeDirectory) {
             fail(BundleFailureCode.UNSAFE_ENTRY)
+        }
+        if (selectedProfile.isDubbing) {
+            val servant = manifest.servants?.singleOrNull() ?: invalid()
+            if (manifest.schemaVersion != SCHEMA_VERSION ||
+                manifest.collection != KeiBr.COLLECTION || manifest.author != KeiBr.AUTHOR ||
+                servant.id != KeiBr.SABER_ID || servant.files != ProfileContentPolicy.SABER_VOICE_FILES ||
+                !manifest.version.matches(Regex("[0-9]{8}")) || manifest.files.any { it.size <= 0 }
+            ) invalid()
+        } else if (manifest.collection != null || manifest.author != null || manifest.servants != null) {
+            invalid()
         }
 
         if (manifest.files.isEmpty() || manifest.files.size > limits.maxArchiveEntries - 2) {
